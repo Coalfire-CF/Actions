@@ -194,7 +194,7 @@ concurrency:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@4bf77d63a87f83265d494f008a5ec01bece2b61a # v1.7.1
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
     with:
       test_mode: pr
       go_version: "1.26"
@@ -242,7 +242,7 @@ concurrency:
 
 jobs:
   terratest-azure:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@4bf77d63a87f83265d494f008a5ec01bece2b61a # v1.7.1
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
     with:
       test_mode: pr
       go_version: "1.26"
@@ -278,7 +278,7 @@ concurrency:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@4bf77d63a87f83265d494f008a5ec01bece2b61a # v1.7.1
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
     with:
       test_mode: pr
       go_version: "1.26"
@@ -301,7 +301,7 @@ on:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@4bf77d63a87f83265d494f008a5ec01bece2b61a # v1.7.1
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
     with:
       test_mode: release
       go_version: "1.26"
@@ -310,7 +310,7 @@ jobs:
 
   release-clean:
     needs: terratest
-    uses: Coalfire-CF/Actions/.github/workflows/release-clean-archive.yml@4bf77d63a87f83265d494f008a5ec01bece2b61a # v1.7.1
+    uses: Coalfire-CF/Actions/.github/workflows/release-clean-archive.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
     with:
       tag_name: ${{ github.event.release.tag_name }}
 ```
@@ -512,7 +512,7 @@ permissions:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@4bf77d63a87f83265d494f008a5ec01bece2b61a # v1.7.1
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
     with:
       test_directory: test
       test_timeout: 45m
