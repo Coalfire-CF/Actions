@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2](https://github.com/Coalfire-CF/Actions/compare/v1.7.1...v1.7.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* scan composite actions in the dependabot github-actions entry ([#389](https://github.com/Coalfire-CF/Actions/issues/389)) ([6b6c308](https://github.com/Coalfire-CF/Actions/commit/6b6c30815d77d10f58c647ce64356e37faa1972e))
+
 ## [1.7.1](https://github.com/Coalfire-CF/Actions/compare/v1.7.0...v1.7.1) (2026-11-17)
 
 
