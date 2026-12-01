@@ -17,6 +17,8 @@
 #      org-actions/third-party split, majors excluded) and daily; the rest weekly.
 #   4. Output is deterministic (idempotent re-runs -> zero diff).
 #   5. The empty-repo `[]` fallback still emits valid YAML.
+#   6. Composite actions under .github/actions/<name>/ switch github-actions to
+#      `directories:` ("/" first, then each action dir), groups unchanged.
 
 set -uo pipefail
 
@@ -151,6 +153,32 @@ OUT2="${WORK}/out2.yml"
 render "$FX" "$OUT2"
 diff -q "$OUT" "$OUT2" >/dev/null || fail "non-deterministic: two renders of the same tree differ"
 echo "OK: deterministic — repeated renders are byte-identical"
+
+# ---- composite actions: one github-actions entry, "/" plus each action dir ----
+# Dependabot scans only .github/workflows and the root action.yml from "/".
+CA="${WORK}/composite"
+mkdir -p "${CA}/.github/workflows" "${CA}/.github/actions/b" "${CA}/.github/actions/a" "${CA}/.github/actions/notes"
+cp "${FX}/.github/workflows/ci.yml" "${CA}/.github/workflows/ci.yml"
+printf 'runs:\n  using: composite\n  steps: []\n' > "${CA}/.github/actions/a/action.yml"
+printf 'runs:\n  using: composite\n  steps: []\n' > "${CA}/.github/actions/b/action.yaml"
+echo 'not an action' > "${CA}/.github/actions/notes/README.md"
+OUTC="${WORK}/composite.yml"
+render "$CA" "$OUTC"
+[ "$(grep -c 'package-ecosystem: "github-actions"' "$OUTC" | tr -d ' ')" = "1" ] \
+  || fail "composite: expected 1 github-actions entry"
+if grep -qE '^    directory:' "$OUTC"; then
+  fail "composite: github-actions must use directories:, not directory:"
+fi
+# "/" first, then action dirs sorted; notes/ has no action.yml and is left out.
+grep -A4 'package-ecosystem: "github-actions"' "$OUTC" | tail -n +2 \
+  | diff - <(printf '    directories:\n      - "/"\n      - "/.github/actions/a"\n      - "/.github/actions/b"\n') >/dev/null \
+  || fail "composite: expected directories \"/\", /.github/actions/a, /.github/actions/b"
+grep -q 'org-actions:' "$OUTC" || fail "composite: github-actions org-actions group missing"
+grep -q 'exclude-patterns: \["Coalfire-CF/\*"\]' "$OUTC" || fail "composite: third-party exclude missing"
+OUTC2="${WORK}/composite2.yml"
+render "$CA" "$OUTC2"
+diff -q "$OUTC" "$OUTC2" >/dev/null || fail "composite: non-deterministic output"
+echo "OK: composite actions get their own github-actions directories"
 
 # ---- empty-repo fallback: valid YAML with an empty updates list ----
 EMPTY="${WORK}/empty"; mkdir -p "$EMPTY"

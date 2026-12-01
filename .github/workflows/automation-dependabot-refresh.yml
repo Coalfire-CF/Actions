@@ -127,7 +127,7 @@ jobs:
             [composer]="composer.json"
             [docker]="Dockerfile|docker-compose.yml|docker-compose.yaml"
             [elm]="elm.json"
-            [github-actions]=".github/workflows/*.yml|.github/workflows/*.yaml"
+            [github-actions]=".github/workflows/*.yml|.github/workflows/*.yaml|.github/actions/*/action.yml|.github/actions/*/action.yaml"
             [gitsubmodule]=".gitmodules"
             [gomod]="go.mod"
             [gradle]="build.gradle|build.gradle.kts"
@@ -158,7 +158,9 @@ jobs:
           }
 
           # Find unique repo-relative dirs containing files matching the given patterns.
-          # For github-actions, the directory is always "/".
+          # For github-actions, workflows map to "/". Dependabot scans only
+          # .github/workflows and the root action.yml from "/", so each
+          # composite action under .github/actions/<name>/ is its own dir.
           # For devcontainers, the directory is always "/".
           # Args: ecosystem_name  manifest_patterns (pipe-separated)
           find_ecosystem_dirs() {
@@ -180,9 +182,10 @@ jobs:
                 shopt -u nullglob globstar
                 for f in "${matches[@]}"; do
                   [[ -f "$f" ]] || continue
-                  # For github-actions and devcontainers, directory is always "/"
                   local dir
-                  if [[ "$ecosystem" == "github-actions" || "$ecosystem" == "devcontainers" ]]; then
+                  if [[ "$ecosystem" == "github-actions" && "$pat" == .github/actions/* ]]; then
+                    dir="$(to_relative_dir "$(dirname "$f")")"
+                  elif [[ "$ecosystem" == "github-actions" || "$ecosystem" == "devcontainers" ]]; then
                     dir="/"
                   else
                     dir="$(to_relative_dir "$(dirname "$f")")"
@@ -323,8 +326,9 @@ jobs:
               has_entries=true
 
               if [[ "$ecosystem" == "github-actions" ]]; then
-                # github-actions is forced to "/" (one dir, no fan-out). Keep the
-                # singular directory: entry + the two-group split verbatim.
+                # github-actions is ONE entry. With workflows only it keeps the
+                # singular directory: "/". Composite actions add a directories:
+                # list ("/" first), so their pins move in the same grouped PR.
                 # Group version bumps (minor+patch only — majors stay
                 # individually-reviewable singletons; the pipeline gates them
                 # regardless). TWO homogeneous groups: org callers score 0 on
@@ -332,10 +336,15 @@ jobs:
                 # all-must-match — a mixed group would chronically block on
                 # low-scorecard. Split groups keep waiver semantics coherent.
                 # NOTE: keep this groups block byte-identical to the fleet injector's.
-                for d in "${kept_dirs[@]}"; do
-                  cat <<YAML
+                local dir_key
+                if (( ${#kept_dirs[@]} == 1 )); then
+                  dir_key="    directory: \"${kept_dirs[0]}\""
+                else
+                  dir_key="    directories:"$'\n'"$(directories_block "${kept_dirs[@]}")"
+                fi
+                cat <<YAML
             - package-ecosystem: "${ecosystem}"
-              directory: "${d}"
+          ${dir_key}
               schedule:
                 interval: "${DEFAULT_INTERVAL}"
                 time: "${STAGGER_TIME}"
@@ -345,7 +354,7 @@ jobs:
               labels:
                 - "${dep_label}"
           YAML
-                  cat <<'YAML'
+                cat <<'YAML'
               groups:
                 org-actions:
                   applies-to: version-updates
@@ -357,8 +366,7 @@ jobs:
                   exclude-patterns: ["Coalfire-CF/*"]
                   update-types: ["minor", "patch"]
           YAML
-                  log "  Found ${ecosystem} in ${d}"
-                done
+                log "  Found ${ecosystem} in ${kept_dirs[*]}"
               else
                 # Every other ecosystem: ONE entry listing all dirs under
                 # directories: (plural) with group-by: dependency-name, so a
