@@ -98,7 +98,7 @@ permissions:
 
 jobs:
   create-release:
-    uses: Coalfire-CF/Actions/.github/workflows/release-please.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
+    uses: Coalfire-CF/Actions/.github/workflows/release-please.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
     secrets: inherit
     with:
       slack_channel_id: 'C0123456789'
@@ -113,7 +113,7 @@ as org-level secrets with visibility set to private repositories only.
 # Private repo — pass app credentials for module access
 jobs:
   validate:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-validate.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-validate.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
     with:
       terraform_version: '1.15.7' # or omit to use .terraform-version
     secrets:
@@ -123,7 +123,7 @@ jobs:
 # Public repo — no app credentials needed
 jobs:
   validate:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-validate.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-validate.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
     with:
       terraform_version: '1.15.7' # or omit to use .terraform-version
 ```
@@ -143,7 +143,7 @@ Wrapper around [terraform-docs GitHub Actions](https://github.com/terraform-docs
 # Root module and submodules
 jobs:
   terraform-docs:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-docs.yml@98d7df1f5b976f1ff0083b440f23a995c1c1cc2e # v1.7.2
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-docs.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
     with:
       recursive: true
 ```
