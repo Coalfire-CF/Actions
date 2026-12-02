@@ -56,6 +56,36 @@ case_run no-job-name   ci-terraform-validate.yml "job 'notify-failure' needs a n
 case_run lower-name    ci-terraform-validate.yml "job 'verify' needs a name"          's/name: Validate Terraform/name: validate Terraform/'
 case_run run-name      ci-terraform-validate.yml "must omit run-name"                 's/^on:/run-name: x\non:/'
 
+# Callers of org reusables must not set a job name; GitHub then uses the job id
+# in the check name, which is what org rulesets require.
+# caller <label> <file> <category title> <uses> <name line or empty>
+caller() {
+  local dir="$WORK/caller-$1"; mkdir -p "$dir"
+  { printf 'name: "%s: Caller"\non:\n  pull_request:\njobs:\n  check-markdown:\n' "$3"
+    [ -n "$5" ] && printf '    %s\n' "$5"
+    printf '    uses: %s\n' "$4"; } > "$dir/$2"
+  bash "$CHECK" "$dir" 2>&1
+}
+ORG='Coalfire-CF/Actions/.github/workflows/ci-markdown.yml@0000000000000000000000000000000000000000'
+out="$(caller org-unnamed ci-markdown.yml CI "$ORG" "")" || fail "unnamed org caller: ${out}"
+echo "OK: unnamed org caller passes"
+out="$(caller org-named ci-markdown.yml CI "$ORG" "name: Check Markdown")" && fail "named org caller passed"
+grep -qF "job 'check-markdown' calls an org reusable and must not set a name" <<< "$out" || fail "named org caller: ${out}"
+echo "OK: named org caller fails"
+out="$(caller org-quoted ci-markdown.yml CI "\"$ORG\"" "name: Check Markdown")" && fail "named quoted org caller passed"
+echo "OK: named quoted org caller fails"
+out="$(caller int-unnamed internal-markdown.yml Internal ./.github/workflows/ci-markdown.yml "")" || fail "unnamed internal self-caller: ${out}"
+echo "OK: unnamed internal self-caller passes"
+out="$(caller int-named internal-markdown.yml Internal ./.github/workflows/ci-markdown.yml "name: Check Markdown")" && fail "named internal self-caller passed"
+echo "OK: named internal self-caller fails"
+out="$(caller ci-dot-unnamed ci-markdown.yml CI ./.github/workflows/automation-slack-notify.yml "")" && fail "unnamed ./ caller in ci-* passed"
+grep -qF "needs a name" <<< "$out" || fail "unnamed ./ caller in ci-*: ${out}"
+echo "OK: unnamed ./ caller outside internal-* still needs a name"
+out="$(caller ci-dot-named ci-markdown.yml CI ./.github/workflows/automation-slack-notify.yml "name: Notify on failure")" || fail "named ./ caller in ci-*: ${out}"
+echo "OK: named ./ caller outside internal-* passes"
+out="$(caller other-org ci-markdown.yml CI other-org/repo/.github/workflows/x.yml@v1 "")" && fail "unnamed other-org caller passed"
+echo "OK: unnamed caller of another org still needs a name"
+
 # Duplicate display names across two files.
 mkdir -p "$WORK/dup"; good > "$WORK/dup/ci-a.yml"; good > "$WORK/dup/ci-b.yml"
 out="$(bash "$CHECK" "$WORK/dup" 2>&1)" && fail "dup: expected failure"

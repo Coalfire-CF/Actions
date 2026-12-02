@@ -10,8 +10,17 @@ Workflows in this repo follow the cs-delta naming contract in
 | Filename | `<category>-<purpose>.yml`, lower kebab-case | `ci-terraform-validate.yml` |
 | `name:` | `<Category>: <purpose>`, unique | `CI: Terraform validate` |
 | Job id | lower kebab-case | `notify-failure` |
-| Job `name:` | required, sentence case | `Notify on failure` |
+| Job `name:` | required, sentence case; omitted on callers of org reusables | `Notify on failure` |
 | `run-name` | omitted for `ci`, `automation`, `reusable` | |
+
+A job that calls an org reusable (`uses: Coalfire-CF/Actions/.github/workflows/...`),
+or a `./.github/workflows/` self-caller in an `internal-*` file, sets no job
+`name:`. GitHub names the check `<caller job name, or id if unset> / <reusable job
+name>`, and org rulesets require the job-id form, for example
+`check-markdown / Lint Markdown files`. A caller job name leaves that required
+check waiting forever. This matches the cs-delta contract.
+`scripts/workflow-naming-check.sh` enforces it, and
+`tests/reusable-caller-job-names.test.sh` applies it to `templates/bootstrap/`.
 
 Categories: `ci`, `automation`, `setup`, `deploy`, `ops`, `destroy`,
 `release`, `internal`, `reusable`.
@@ -36,10 +45,10 @@ To migrate a caller:
 1. Rename the caller file to the new name in the table.
 2. Change the `uses:` path to the new reusable name, and pin it to the v1.0.0
    SHA.
-3. Set the caller `name:` and job `name:` to the values in
-   `templates/bootstrap/`.
+3. Set the caller `name:` to the value in `templates/bootstrap/`. Leave the
+   caller job unnamed.
 4. If a repo ruleset requires one of these checks, update the required
-   context. The check name is `<caller job name> / <reusable job name>`.
+   context. The check name is `<caller job id> / <reusable job name>`.
 
 `scripts/workflow-rename-sweep.sh` does steps 1 to 3 across the fleet.
 
@@ -76,5 +85,5 @@ Job ids that changed: `supply_chain_check`, `breaking_change_check`,
 `notify_failure`, `gitleaks_scan`, `gitleaks_release_scan`,
 `create_jira_issue`, `sync_labels`, `release_clean`, `check_exceptions`,
 `trivy_scan` and `trivy_release_scan` now use hyphens. `lint-README` is
-`lint-markdown`. Jobs that had no `name:` now have one, which changes their
-check names.
+`lint-markdown`. Reusable jobs that had no `name:` now have one, which changes
+their check names. Caller jobs stay unnamed (see the rule above).

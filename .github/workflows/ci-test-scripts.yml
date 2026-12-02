@@ -11,6 +11,7 @@ on:
       - 'scripts/**'
       - 'tests/**'
       - '.github/workflows/**'
+      - 'templates/**'
   workflow_dispatch:
 
 permissions:

@@ -9,7 +9,6 @@ permissions:
 
 jobs:
   refresh:
-    name: Refresh Dependabot
     uses: Coalfire-CF/Actions/.github/workflows/automation-dependabot-refresh.yml@__ACTIONS_SHA__ # __ACTIONS_VERSION__
     with:
       head_branch: ${{ github.head_ref || github.ref_name }}  # PR head, or current branch if not a PR

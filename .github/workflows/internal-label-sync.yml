@@ -15,6 +15,5 @@ permissions:
 
 jobs:
   sync-labels:
-    name: Sync labels
     uses: ./.github/workflows/automation-label-sync.yml
     secrets: inherit

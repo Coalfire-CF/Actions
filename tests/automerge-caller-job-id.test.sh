@@ -3,7 +3,8 @@
 # Freezes the auto-merge caller job id. scripts/pr-green-merge.sh excludes check
 # runs named "auto-merge / ..." (IGNORE_CHECK_PREFIX) so the decide job's own
 # in-flight check does not wedge the green gate PENDING. If a caller's job id
-# changes, the PR-time merge never fires. Any workflow rename must keep it.
+# changes, or the job sets a name:, the PR-time merge never fires. Any workflow
+# rename must keep the id and leave the job unnamed.
 
 set -uo pipefail
 
@@ -26,6 +27,10 @@ while IFS= read -r f; do callers+=("$f"); done < <(
 
 for f in "${callers[@]}"; do
   grep -qE "^  ${prefix}:$" "$f" || fail "${f#"$REPO_ROOT"/}: caller job id is not '${prefix}'"
+  # A job-level name: replaces the id in check names ("<name> / Decide and
+  # merge"), which slips past IGNORE_CHECK_PREFIX just like a renamed id.
+  awk -v id="  ${prefix}:" '$0 == id { f = 1; next } f && /^  [a-z]/ { f = 0 } f && /^    name:/ { found = 1 } END { exit !found }' "$f" \
+    && fail "${f#"$REPO_ROOT"/}: '${prefix}' job sets a name:, so its checks are not named '${prefix} / ...'"
   echo "OK: ${f#"$REPO_ROOT"/} uses job id '${prefix}'"
 done
 
