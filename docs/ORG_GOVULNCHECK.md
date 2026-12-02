@@ -42,7 +42,6 @@ permissions:
 
 jobs:
   govulncheck:
-    name: Run govulncheck
     uses: Coalfire-CF/Actions/.github/workflows/ci-security-govulncheck.yml@<sha> # v0.7.0
     with:
       working_directory: '.'

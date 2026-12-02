@@ -24,7 +24,6 @@ permissions:
 
 jobs:
   auto-merge:
-    name: Auto-merge Dependabot updates
     # pull_request_target: only Dependabot PRs enter the pipeline. check_suite:
     # only suites on Dependabot branches; the reusable workflow's remerge job
     # resolves + filters the associated PR (open, dependabot-authored,
