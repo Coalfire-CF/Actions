@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.3](https://github.com/Coalfire-CF/Actions/compare/v1.7.2...v1.7.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* drop job names on org reusable callers so required checks match ([#392](https://github.com/Coalfire-CF/Actions/issues/392)) ([93c44c3](https://github.com/Coalfire-CF/Actions/commit/93c44c32ece4af09a64140eb382628baae46768b))
+
 ## [1.7.2](https://github.com/Coalfire-CF/Actions/compare/v1.7.1...v1.7.2) (2026-12-01)
 
 
