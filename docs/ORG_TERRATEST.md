@@ -194,7 +194,7 @@ concurrency:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     with:
       test_mode: pr
       go_version: "1.26"
@@ -242,7 +242,7 @@ concurrency:
 
 jobs:
   terratest-azure:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     with:
       test_mode: pr
       go_version: "1.26"
@@ -278,7 +278,7 @@ concurrency:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     with:
       test_mode: pr
       go_version: "1.26"
@@ -301,7 +301,7 @@ on:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     with:
       test_mode: release
       go_version: "1.26"
@@ -310,7 +310,7 @@ jobs:
 
   release-clean:
     needs: terratest
-    uses: Coalfire-CF/Actions/.github/workflows/release-clean-archive.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: Coalfire-CF/Actions/.github/workflows/release-clean-archive.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     with:
       tag_name: ${{ github.event.release.tag_name }}
 ```
@@ -512,7 +512,7 @@ permissions:
 
 jobs:
   terratest:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terratest.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     with:
       test_directory: test
       test_timeout: 45m
