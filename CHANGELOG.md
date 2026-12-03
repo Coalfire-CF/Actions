@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.4](https://github.com/Coalfire-CF/Actions/compare/v1.7.3...v1.7.4) (2026-12-03)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump markdownlint-cli2 in / ([#383](https://github.com/Coalfire-CF/Actions/issues/383)) ([70575e4](https://github.com/Coalfire-CF/Actions/commit/70575e437917d42a6435db0499491fc405dbabe0))
+* **deps:** bump Coalfire-CF/Actions/actions/gitleaks ([#384](https://github.com/Coalfire-CF/Actions/issues/384)) ([6702bed](https://github.com/Coalfire-CF/Actions/commit/6702bed806f52d3a130d542553a6189cc6751018))
+* **deps:** bump the third-party group across 1 directory with 4 updates ([#388](https://github.com/Coalfire-CF/Actions/issues/388)) ([45c04ae](https://github.com/Coalfire-CF/Actions/commit/45c04aec8e41d8e7add72975bd6f2223ac4f2b96))
+
 ## [1.7.3](https://github.com/Coalfire-CF/Actions/compare/v1.7.2...v1.7.3) (2026-12-02)
 
 
