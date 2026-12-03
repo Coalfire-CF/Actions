@@ -224,7 +224,7 @@ Run the label sync workflow on each repo before enabling auto-merge:
 ```yaml
 jobs:
   sync-labels:
-    uses: <YOUR_ORG>/Actions/.github/workflows/automation-label-sync.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: <YOUR_ORG>/Actions/.github/workflows/automation-label-sync.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     secrets: inherit
 ```
 
@@ -252,7 +252,7 @@ jobs:
       (github.event_name == 'check_suite' &&
        startsWith(github.event.check_suite.head_branch, 'dependabot/')) ||
       github.event.pull_request.user.login == 'dependabot[bot]'
-    uses: <YOUR_ORG>/Actions/.github/workflows/automation-dependabot-auto-merge.yml@76ba5afbfeda6e1cb3810eb3e119967330cb4c2e # v1.7.3
+    uses: <YOUR_ORG>/Actions/.github/workflows/automation-dependabot-auto-merge.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     secrets: inherit
 ```
 
