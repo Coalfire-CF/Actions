@@ -105,6 +105,7 @@ jobs:
               { name: 'blocked/missing-uses-path', color: 'b60205', description: 'Bumped ref drops a first-party uses: path' },
               { name: 'blocked/analysis-error',   color: 'b60205', description: 'Automated analysis failed — needs manual check' },
               { name: 'blocked/terraform-no-tests', color: 'b60205', description: 'Terraform dep — unit tests not yet available' },
+              { name: 'blocked/untrusted-commit', color: 'b60205', description: 'PR has commits or pushes not made by Dependabot' },
             ];
 
             // Fetch existing labels (paginate)

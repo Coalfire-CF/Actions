@@ -32,6 +32,20 @@ name: "Automation: Dependabot auto-merge"
 # write permissions on Dependabot PRs. The workflow only checks out metadata,
 # never executes code from the PR branch.
 #
+# Commit provenance gate: the PR author stays dependabot[bot] even when someone
+# else pushes to the branch, so the author alone does not show who produced the
+# code. Before approving, the decide job runs scripts/pr-commit-provenance.sh at
+# the event head SHA (the SHA it approves). Every commit must be authored by
+# Dependabot, committed by web-flow, verified, and not a merge commit, and the
+# branch activity log must show only Dependabot pushes since its last branch
+# creation or force-push. A proven non-Dependabot change routes the PR to
+# merge/manual-review with blocked/untrusted-commit and a comment. A check that
+# cannot be completed also blocks approval (manual review, no label). A head
+# that moved during the run is left to the newer run. scripts/pr-green-merge.sh
+# repeats the check before every merge (here, in remerge, and in the reconcile
+# sweep). Use `@dependabot rebase` or `@dependabot recreate` rather than the
+# "Update branch" button to keep a PR eligible for auto-merge.
+#
 # Decision logic (grade-A plan #10): the supply-chain, breaking-change, and
 # decide steps run committed, unit-tested, shellcheck-clean scripts under
 # scripts/*.sh instead of inline heredocs. Because this is a reusable workflow
@@ -283,7 +297,7 @@ jobs:
               # Determine if this is a provider or module update.
               # Providers typically match: hashicorp/* or registry paths.
               # Module refs match: org/reponame patterns in source blocks.
-              if echo "$DEP_NAMES" | grep -qiE 'hashicorp/|terraform-provider-|registry\.terraform\.io'; then
+              if grep -qiE 'hashicorp/|terraform-provider-|registry\.terraform\.io' <<< "$DEP_NAMES"; then
                 DEP_LABEL="dep/terraform-provider"
               else
                 DEP_LABEL="dep/terraform-module"
@@ -575,6 +589,23 @@ jobs:
           ref: ${{ needs.validate-actions-ref.outputs.ref }}
           path: actions-tools
 
+      # Commit provenance gate (see header). Bound to the event head, which is
+      # the SHA the approval below is bound to.
+      - name: Verify commit provenance
+        id: provenance
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The push that produced this head can take a moment to appear in the
+          # activity log. Allow about two minutes before failing closed.
+          ACTIVITY_LAG_RETRIES: '12'
+          ACTIVITY_LAG_DELAY: '10'
+        run: |
+          set -euo pipefail
+          bash "${GITHUB_WORKSPACE}/actions-tools/scripts/pr-commit-provenance.sh"
+
       # A release can rename or remove a reusable workflow. Dependabot rewrites
       # only the @ref, so block any bump whose first-party uses: path is gone
       # at the new ref (the caller would fail at startup with no check-runs).
@@ -610,11 +641,15 @@ jobs:
           BC_ERRORS: ${{ needs.breaking-change-check.outputs.check_errors }}
           USES_MISSING: ${{ steps.uses-paths.outputs.uses_missing }}
           USES_ERROR: ${{ steps.uses-paths.outputs.uses_error }}
+          PROVENANCE_OUTCOME: ${{ steps.provenance.outputs.provenance_outcome }}
+          PROVENANCE_REASON: ${{ steps.provenance.outputs.provenance_reason }}
         run: |
           set -euo pipefail
           bash "${GITHUB_WORKSPACE}/actions-tools/scripts/auto-merge-decide.sh"
 
       - name: Apply decision labels
+        # skip: the head moved during this run; the newer run owns the labels.
+        if: steps.decision.outputs.decision != 'skip'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           DECISION: ${{ steps.decision.outputs.decision }}
@@ -632,13 +667,16 @@ jobs:
             // Remove any existing merge/* labels (authoritative update)
             const mergeLabels = ['merge/eligible', 'merge/approved', 'merge/blocked', 'merge/manual-review', 'merge/skipped'];
             const riskLabels = ['risk/low', 'risk/medium', 'risk/high'];
+            // Re-evaluated on every run, so a PR that Dependabot recreated
+            // cleanly does not keep a stale provenance label.
+            const provenanceLabels = ['blocked/untrusted-commit'];
 
             const currentLabels = await github.rest.issues.listLabelsOnIssue({
               owner, repo, issue_number: prNumber,
             });
             const currentNames = currentLabels.data.map(l => l.name);
 
-            for (const label of [...mergeLabels, ...riskLabels]) {
+            for (const label of [...mergeLabels, ...riskLabels, ...provenanceLabels]) {
               if (currentNames.includes(label)) {
                 await github.rest.issues.removeLabel({
                   owner, repo, issue_number: prNumber, name: label,
@@ -661,17 +699,36 @@ jobs:
               newLabels.push(...blockedLabels);
             }
 
-            await github.rest.issues.addLabels({
-              owner, repo,
-              issue_number: prNumber,
-              labels: newLabels,
-            });
+            try {
+              await github.rest.issues.addLabels({
+                owner, repo,
+                issue_number: prNumber,
+                labels: newLabels,
+              });
+            } catch (err) {
+              // A repo that has not run automation-label-sync.yml may lack the
+              // newer provenance label. Keep the manual-review labels anyway;
+              // the blocking comment still names the reason.
+              const fallback = newLabels.filter(l => !provenanceLabels.includes(l));
+              if (fallback.length === newLabels.length) throw err;
+              core.warning(`Could not add labels ${newLabels.join(', ')} (${err.message}). Retrying without ${provenanceLabels.join(', ')}; run automation-label-sync.yml to create it.`);
+              await github.rest.issues.addLabels({
+                owner, repo,
+                issue_number: prNumber,
+                labels: fallback,
+              });
+            }
 
       - name: Approve and merge
-        if: steps.decision.outputs.decision == 'approve'
+        # Two independent gates: the decision, and the provenance result itself.
+        if: >-
+          steps.decision.outputs.decision == 'approve' &&
+          steps.provenance.outputs.provenance_ok == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The head that was analyzed and provenance-checked.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_METHOD: ${{ inputs.auto_merge_method }}
           DEP_NAME: ${{ needs.classify.outputs.dep_name }}
           TO_VERSION: ${{ needs.classify.outputs.to_version }}
@@ -679,11 +736,13 @@ jobs:
           set -euo pipefail
 
           # Approve the PR as the auto-merge App (a ruleset bypass actor).
-          # Bind the review to the immutable head that was analyzed. The REST
-          # API rejects a stale commit_id instead of approving a newer head.
+          # Bind the review to the immutable head that was analyzed and
+          # provenance-checked. pr-green-merge.sh only merges when this
+          # approval matches the live head, re-checks provenance at that head,
+          # and merges with a compare-and-swap on it.
           gh api --method POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" \
             -f event=APPROVE \
-            -f commit_id="${{ github.event.pull_request.head.sha }}" \
+            -f commit_id="${HEAD_SHA}" \
             -f body="Auto-approved by Dependabot Auto-Merge: all supply chain and breaking change checks passed for ${DEP_NAME}@${TO_VERSION}."
 
           # Merge DIRECTLY, exercising the App's ruleset bypass — do NOT arm
@@ -701,9 +760,16 @@ jobs:
             bash "${GITHUB_WORKSPACE}/actions-tools/scripts/pr-green-merge.sh"
 
       - name: Add review comment for blocked PRs
-        if: steps.decision.outputs.decision != 'approve'
+        # No comment when the head moved (skip) or when the only problem is a
+        # provenance check that could not complete (comment=false).
+        if: >-
+          steps.decision.outputs.decision != 'approve' &&
+          steps.decision.outputs.decision != 'skip' &&
+          steps.decision.outputs.comment == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          PROVENANCE_OUTCOME: ${{ steps.provenance.outputs.provenance_outcome }}
+          PROVENANCE_REASON: ${{ steps.provenance.outputs.provenance_reason }}
           RISK_SUMMARY: ${{ needs.breaking-change-check.outputs.risk_summary }}
           BLOCKED_LABELS: ${{ steps.decision.outputs.blocked_labels }}
           DEP_NAME: ${{ needs.classify.outputs.dep_name }}
@@ -712,6 +778,14 @@ jobs:
           script: |
             const blockedLabels = process.env.BLOCKED_LABELS.trim().split(/\s+/).filter(Boolean);
             const reasons = blockedLabels.map(l => `- \`${l}\``).join('\n');
+            const provenance = process.env.PROVENANCE_OUTCOME === 'untrusted'
+              ? [
+                  `### Commit provenance`,
+                  `Not every commit and push on this branch came from Dependabot (\`${process.env.PROVENANCE_REASON}\`).`,
+                  `Comment \`@dependabot recreate\` to restore auto-merge, or review and merge manually.`,
+                  ``,
+                ]
+              : [];
             const body = [
               `## Auto-Merge Blocked`,
               ``,
@@ -720,6 +794,7 @@ jobs:
               `### Blocking Reasons`,
               reasons,
               ``,
+              ...provenance,
               `### Analysis`,
               process.env.RISK_SUMMARY || '_No analysis available_',
               ``,

@@ -21,8 +21,11 @@ name: "Automation: Dependabot reconcile"
 # tail-catcher for PRs whose CI outlasts the PR-time merge (check_suite events
 # never fire for Actions-created suites, so no event-driven path exists for
 # Actions-gated repos). Every merge is still gated per-PR by pr-green-merge.sh:
-# green CI, trusted exact-head policy approval, automation author, and never over
-# CHANGES_REQUESTED. The merge/approved label selects candidates only.
+# green CI, trusted exact-head policy approval, automation author, commits and
+# pushes that all came from Dependabot (scripts/pr-commit-provenance.sh), and
+# never over CHANGES_REQUESTED. The merge/approved label selects candidates only.
+# A provenance refusal is surfaced as a warning and a step-summary row; the
+# sweep does not relabel the PR or dismiss its review.
 # Manual dispatch stays dry-run by DEFAULT (safe canaries; scope with the `repo`
 # input) — pass dry_run=false explicitly to make a dispatched run merge.
 #
@@ -132,16 +135,36 @@ jobs:
           fi
 
           rc=0
+          prov_rows=""
           while IFS=$'\t' read -r repo num; do
             [ -n "$repo" ] && [ -n "$num" ] || continue
             echo "::group::${repo}#${num}"
-            if ! PR_NUMBER="$num" REPO="$repo" MERGE_METHOD="$MERGE_METHOD" DRY_RUN="$DRY_RUN" BYPASS_REVIEW=true \
-                 bash "${GITHUB_WORKSPACE}/scripts/pr-green-merge.sh"; then
+            out=""
+            if ! out="$(PR_NUMBER="$num" REPO="$repo" MERGE_METHOD="$MERGE_METHOD" DRY_RUN="$DRY_RUN" BYPASS_REVIEW=true \
+                 bash "${GITHUB_WORKSPACE}/scripts/pr-green-merge.sh")"; then
               echo "::warning::pr-green-merge failed for ${repo}#${num}"
               rc=1
             fi
+            printf '%s\n' "$out"
             echo "::endgroup::"
+            # A PR whose commits or pushes did not all come from the trusted bot.
+            case "$out" in
+              *"(provenance-"*)
+                echo "::warning::commit provenance not proven for ${repo}#${num}: ${out}"
+                prov_rows="${prov_rows}| ${repo}#${num} | \`${out}\` |"$'\n'
+                ;;
+            esac
           done < <(printf '%s' "$PRS" | jq -r '.[] | [.repository.nameWithOwner, (.number | tostring)] | @tsv')
+
+          if [ -n "$prov_rows" ]; then
+            {
+              echo "### PRs refused on commit provenance (dry_run=${DRY_RUN})"
+              echo ""
+              echo "| PR | Decision |"
+              echo "| --- | --- |"
+              printf '%s' "$prov_rows"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
           exit "$rc"
 

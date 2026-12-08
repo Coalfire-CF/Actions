@@ -1,0 +1,21 @@
+{
+  "number": 11,
+  "state": "open",
+  "commits": 1,
+  "user": {
+    "login": "dependabot[bot]",
+    "id": 49699333,
+    "type": "Bot"
+  },
+  "head": {
+    "sha": "0fba2fa4f3c5734fbd506a88f3279ed6c096eab7",
+    "ref": "dependabot/go_modules/test/gomod-example-0a1b2c3d4e",
+    "repo": {
+      "full_name": "example-org/example-module"
+    }
+  },
+  "base": {
+    "sha": "e32084e4e9d4ed7ec246cf6b4085c0aa05b8c3a6",
+    "ref": "main"
+  }
+}

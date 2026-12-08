@@ -1,0 +1,21 @@
+{
+  "number": 13,
+  "state": "open",
+  "commits": 2,
+  "user": {
+    "login": "ci-automerge-app[bot]",
+    "id": 1000002,
+    "type": "Bot"
+  },
+  "head": {
+    "sha": "c0d8ac83bbe0ab95a1bfbff6537d35b284309b39",
+    "ref": "bootstrap/baseline-v1.0.0",
+    "repo": {
+      "full_name": "example-org/example-service"
+    }
+  },
+  "base": {
+    "sha": "b112ccada6fa8dc5642de3d8fd589d7571bab758",
+    "ref": "main"
+  }
+}
