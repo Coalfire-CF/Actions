@@ -4,6 +4,12 @@ on:
   pull_request:
     branches: [main]
 
+# The reusable workflow asks for these. Repos that default GITHUB_TOKEN to
+# read-only fail at startup without this block.
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   gitleaks:
     uses: Coalfire-CF/Actions/.github/workflows/ci-security-gitleaks.yml@__ACTIONS_SHA__ # __ACTIONS_VERSION__
