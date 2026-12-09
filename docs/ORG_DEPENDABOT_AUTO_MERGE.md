@@ -61,9 +61,33 @@ Create a dedicated GitHub App for PR approval and auto-merge:
   > *that* ruleset's bypass actors too, or its merges 405 ("Waiting on code owner
   > review") and the repo's Dependabot PRs wedge. Audit:
   > `gh api repos/<org>/<repo>/rulesets?includes_parents=false`.
-- **Secrets**: Store as org-level secrets:
+- **Secrets**: Store as secrets of a GitHub Environment in each caller repo,
+  named by the `automerge_environment` input (default `mt-automerge`):
   - `AUTOMERGE_CLIENT_ID` - The App client ID
   - `AUTOMERGE_APP_PRIVATE_KEY` - The PEM private key
+
+  The `decide` and `remerge` jobs run in that environment. Give it exactly one
+  deployment branch rule, for the default branch. GitHub matches the rule
+  against the run's ref. For `pull_request_target` that is the PR's base
+  branch, and `check_suite` uses the default branch, so Dependabot PRs against
+  the default branch still get the key. A run from any other ref, including a
+  PR against another base branch, fails at the environment gate. It does not
+  fall back to other secrets. This only
+  protects the key when reaching the default branch needs review: keep a
+  `pull_request` rule with code-owner review, and a CODEOWNERS line that
+  covers `.github/`. `scripts/app-environment-provision.sh --apply` creates
+  the environment and refuses repos without those rules. `--set-secret`
+  stores each value from a file and never prints it. `--check` reports drift.
+
+  The environment protects the key only when it is the only place the secret
+  is stored. A same-name organization or repository secret stays readable
+  from any branch, and is used when the environment has none. Remove those
+  copies once every caller repo has its environment.
+
+  If the environment is missing, GitHub creates it on the first run with no
+  rules and no secrets. The job then uses a same-name organization or
+  repository secret if one exists. If none exists, the App token step fails
+  and the PR is not merged.
 
 The App is required because `GITHUB_TOKEN` cannot approve PRs authored by
 `dependabot[bot]`, and because a bot approval can never satisfy a *required
@@ -148,6 +172,25 @@ Create an IAM role for GitHub Actions OIDC with these permissions:
   ]
 }
 ```
+
+The `sub` condition above lets any workflow in the org assume the role. To
+limit it to this reusable on the default branch, add these conditions
+(placeholders, adjust to your org):
+
+```json
+"StringEquals": {
+  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+  "token.actions.githubusercontent.com:repository_owner_id": "<YOUR_ORG_ID>",
+  "token.actions.githubusercontent.com:ref": "refs/heads/<DEFAULT_BRANCH>"
+},
+"StringLike": {
+  "token.actions.githubusercontent.com:sub": "repo:<YOUR_ORG>/*:*",
+  "token.actions.githubusercontent.com:job_workflow_ref": "<YOUR_ORG>/Actions/.github/workflows/automation-dependabot-auto-merge.yml@*"
+}
+```
+
+The jobs that assume the role do not run in the environment, so their `sub`
+claim keeps its event form. Test a narrowed trust on a separate role first.
 
 Store the role ARN as an org-level secret: `AUTOMERGE_DEPENDABOT_ROLE_ARN`
 
@@ -294,14 +337,15 @@ as a fallback if `job.workflow_sha` is empty.
 | `cache_ttl_days` | No | `30` | Days before cached analysis expires |
 | `actions_ref` | No | - | Deprecated. Ignored with a warning; scripts load from the workflow's own commit. Fallback only if `job.workflow_sha` is empty. |
 | `slack_channel_id` | No | - | Slack channel for failure alerts |
+| `automerge_environment` | No | `mt-automerge` | GitHub Environment that holds the App secrets; `decide` and `remerge` run in it |
 
 ## Secrets
 
 | Secret | Required | Description |
 |--------|----------|-------------|
 | `AUTOMERGE_DEPENDABOT_ROLE_ARN` | **Yes** | IAM role ARN for OIDC (S3 + Bedrock) |
-| `AUTOMERGE_CLIENT_ID` | **Yes** | GitHub App client ID |
-| `AUTOMERGE_APP_PRIVATE_KEY` | **Yes** | GitHub App PEM private key |
+| `AUTOMERGE_CLIENT_ID` | **Yes** | GitHub App client ID (environment secret) |
+| `AUTOMERGE_APP_PRIVATE_KEY` | **Yes** | GitHub App PEM private key (environment secret) |
 | `SLACK_BOT_TOKEN` | No | Slack bot token for failure notifications |
 
 ## Decision Matrix

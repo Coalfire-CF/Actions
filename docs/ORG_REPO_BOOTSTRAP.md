@@ -83,6 +83,17 @@ Decisions: `SKIP <repo> (<reason>)`, `WOULD-BOOTSTRAP <repo> (<n> files)`,
    3436395) must hold **`workflows: write`** — the bootstrap PR pushes files
    under `.github/workflows/`. Without it the push is rejected; this is the
    most likely first-run failure.
+1. **App-key environments:** the bootstrap job reads the auto-merge App key
+   from the `mt-automerge` environment of this repo. A newly bootstrapped repo
+   gets no keys from the bootstrap PR. Run
+   `scripts/app-environment-provision.sh --apply --repo <repo>` to create its
+   `mt-automerge` and `mt-release` environments, then store each key with
+   `--set-secret`. The script refuses a repo whose default branch lacks a
+   pull request rule with code-owner review, or whose CODEOWNERS does not
+   cover `.github/`. The environments protect the keys only when they are the
+   only place the keys are stored: a same-name organization or repository
+   secret stays readable from any branch, and is used when the environment
+   has none.
 1. **Labels:** `bootstrap/proposed` ships in the label-sync taxonomy; the
    worker also creates labels on demand as defense-in-depth.
 1. **Starter workflows (complementary, opt-in):** add `workflow-templates/`

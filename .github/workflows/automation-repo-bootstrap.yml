@@ -57,6 +57,11 @@ jobs:
     name: Propose baseline on non-adopted repos
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The App key is an environment secret: a dispatch from a non-default
+    # branch fails the environment's branch rule and gets no key.
+    environment:
+      name: mt-automerge
+      deployment: false
     steps:
       - name: Checkout (templates + scripts)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -76,6 +76,11 @@ jobs:
     if: github.event_name == 'schedule' || !inputs.close_duplicates
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The App key is an environment secret: a dispatch from a non-default
+    # branch fails the environment's branch rule and gets no key.
+    environment:
+      name: mt-automerge
+      deployment: false
     steps:
       - name: Checkout (decision scripts)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,6 +181,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.close_duplicates
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment:
+      name: mt-automerge
+      deployment: false
     steps:
       - name: Checkout (sweep script)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -15,6 +15,9 @@ name: "Automation: Dependabot auto-merge"
 #   1. Run automation-label-sync.yml to ensure required labels exist in the repo
 #   2. Create a dedicated GitHub App with pull-request write + read permissions
 #   3. Create an OIDC role with S3 cache + Bedrock Converse access (see docs)
+#   4. Create the GitHub Environment named by automerge_environment (default
+#      mt-automerge) with one branch rule for the default branch, and store the
+#      App client ID and key there as environment secrets
 #
 # Usage in downstream repos:
 #   name: Dependabot Auto-Merge
@@ -123,6 +126,20 @@ on:
         required: false
         type: string
         default: ''
+      automerge_environment:
+        description: >-
+          GitHub Environment that holds the auto-merge App key. The jobs that
+          mint the App token (decide, remerge) run in it, so the key is
+          readable only from runs whose ref passes the environment's branch
+          rule. Configure it with a single branch rule for the default branch
+          and store AUTOMERGE_CLIENT_ID / AUTOMERGE_APP_PRIVATE_KEY as
+          environment secrets. Override only to avoid a name collision.
+          This protects the key only when the environment is the only place
+          it is stored: a same-name organization or repository secret stays
+          readable from any branch, and is used when the environment has none.
+        required: false
+        type: string
+        default: 'mt-automerge'
     secrets:
       AUTOMERGE_DEPENDABOT_ROLE_ARN:
         description: 'IAM role ARN for OIDC assumption (S3 cache + Bedrock)'
@@ -570,6 +587,11 @@ jobs:
     needs: [validate-actions-ref, classify, supply-chain-check, breaking-change-check]
     if: needs.classify.outputs.is_eligible == 'true'
     runs-on: ubuntu-latest
+    # The App key is an environment secret: only default-branch runs pass the
+    # environment's branch rule. deployment: false records no deployment.
+    environment:
+      name: ${{ inputs.automerge_environment }}
+      deployment: false
     permissions:
       contents: read
       pull-requests: write
@@ -845,6 +867,9 @@ jobs:
     needs: validate-actions-ref
     if: github.event_name == 'check_suite'
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.automerge_environment }}
+      deployment: false
     permissions:
       contents: read
       pull-requests: read
