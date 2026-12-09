@@ -1,0 +1,3 @@
+# Fake cosign PEM header in a test fixture (dummy body), in commits on main and a pilot branch.
+41dd46f040a8205b7ff5663a6b856a79087575d6:tests/app-environment-provision.test.sh:private-key:273
+954c3db36b7e634ec67e98df3647f11856d42b9b:tests/app-environment-provision.test.sh:private-key:273
