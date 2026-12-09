@@ -27,7 +27,13 @@ adoption PR per repo.
 1. **Land** — the reconcile sweeper (`automation-dependabot-reconcile.yml`) merges the
    PR once its own checks are green; the App author is admitted by
    `pr-green-merge.sh`'s allowlist. The bootstrap PR's own callers run on the
-   PR itself, so the repo's first CI run gates its own adoption.
+   PR itself, so the repo's first CI run gates its own adoption. The sweep
+   only merges the PR while the App is the only account that pushed its
+   branch (`pr-commit-provenance.sh`, `PROFILE=app`). A later push by anyone
+   else, including `github-actions[bot]` from a workflow in the repo, leaves
+   the PR for manual review. This includes the push that
+   `automation-dependabot-refresh.yml` makes when it regenerates
+   `dependabot.yml` on the bootstrap PR; merge those PRs by hand.
 
 All `uses:` references render to `@<40-hex-release-sha> # vX.Y.Z` (RFC-0008),
 resolved from the latest Actions release at sweep time.

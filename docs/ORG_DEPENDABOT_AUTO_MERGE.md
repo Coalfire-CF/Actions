@@ -21,6 +21,7 @@ Dependabot PR opened
        -> breaking-change-check (semver + Bedrock changelog       /
             + repo usage analysis for applicability)
        -> decide:
+            commit provenance (every commit and push from Dependabot)
             all green  -> merge/approved -> approve + bypass merge when green
             concerns   -> merge/blocked  -> label reasons + comment
 ```
@@ -315,6 +316,56 @@ as a fallback if `job.workflow_sha` is empty.
 | Major version bump | Block | `merge/blocked`, `risk/high`, `blocked/major-bump` |
 | Breaking change in changelog | Block | `merge/blocked`, `risk/high`, `blocked/breaking-change` |
 | First-party `uses:` path missing at the new ref (renamed or removed upstream) | Block | `merge/blocked`, `risk/high`, `blocked/missing-uses-path` |
+| Commit or push not from Dependabot | Manual review | `merge/manual-review`, `risk/high`, `blocked/untrusted-commit` |
+| Commit provenance not verifiable (API error, missing history) | Manual review | `merge/manual-review`, `risk/high` |
+| PR head moved during the run | No change | none (the run for the newer head decides) |
+
+## Commit provenance gate
+
+The PR author stays `dependabot[bot]` even when someone else pushes to the
+branch. The author alone does not show who produced the code. Before it
+approves, the decide job runs `scripts/pr-commit-provenance.sh` at the PR head
+SHA that it approves. Both rules must pass:
+
+- **Commit identity.** Every commit in `base...head` is authored by
+  `dependabot[bot]`, committed by `web-flow`, has a verified signature, and has
+  one parent (no merge commits). The check fails closed past 250 commits.
+- **Pusher.** The repository activity log for the branch shows only Dependabot
+  pushes, from the head back to Dependabot's last branch creation or
+  force-push. GitHub records who pushed, so this rule holds even if commit
+  metadata is forged.
+
+`scripts/pr-green-merge.sh` runs the same check at the head it merges, before
+the approval check. That covers the inline merge, the `check_suite` re-merge,
+and the reconcile sweep. The sweep reports a refusal as a warning and a
+step-summary row. For PRs authored by `ci-automerge-app[bot]` (repo-bootstrap
+proposals), only the pusher rule applies, with the App as the trusted pusher.
+
+Outcomes:
+
+- `untrusted`: evidence of a change not made by Dependabot (for example
+  `pushed-by:<login>` or `commit-author:<sha>`). The PR gets
+  `merge/manual-review` and `blocked/untrusted-commit`, and a comment names the
+  reason.
+- `indeterminate`: the check could not be completed (for example an API error,
+  a push not yet in the activity log after about two minutes, or no branch
+  creation in the visible history). The PR gets `merge/manual-review` with no
+  comment. To recover, re-run the workflow or comment `@dependabot rebase`.
+
+Pressing "Update branch" or pushing to a Dependabot branch takes the PR out of
+auto-merge. Use `@dependabot rebase` instead. After a manual change, use
+`@dependabot recreate` to restore auto-merge, or review and merge the PR
+yourself.
+
+A head that moves during a run (a newer push) is left alone: the run logs a
+notice and the run for the newer head decides. A push made with a workflow's
+`GITHUB_TOKEN` does not start a new `pull_request_target` run, so the PR keeps
+the labels from its last evaluation. It still does not merge: the App's
+approval is bound to the old head, and the merge path re-checks provenance at
+the current head and refuses.
+
+If a repo has not synced labels yet and `blocked/untrusted-commit` cannot be
+added, the workflow logs a warning and applies the other labels.
 
 ## Example: Blocked PR Comment
 
@@ -360,7 +411,7 @@ With ~2,700 Dependabot PRs/month and ~80% cache hit rate at steady state:
 | SC-28 (Data at Rest) | S3 SSE encryption for cache bucket |
 | SI-7 (Software Integrity) | All actions SHA-pinned, OSV + Scorecard checks |
 | SI-10 (Input Validation) | All expressions via env blocks, jq for JSON construction |
-| CM-3 (Change Control) | Major bumps blocked, breaking changes detected, terraform gated |
+| CM-3 (Change Control) | Major bumps blocked, breaking changes detected, terraform gated, auto-merge limited to Dependabot-made commits and pushes |
 | SA-11 (Supply Chain) | Multi-layer: OSV vulns, Scorecard posture, Bedrock changelog analysis |
 
 ## Rollout

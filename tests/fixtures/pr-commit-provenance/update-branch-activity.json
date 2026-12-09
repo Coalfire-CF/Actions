@@ -1,0 +1,26 @@
+[
+  {
+    "activity_type": "push",
+    "before": "46234f52f94fd642cddc5505728ca22e35318a3d",
+    "after": "4235c51a7276daa42e639fa8b479fd8abf61dce7",
+    "ref": "refs/heads/dependabot/github_actions/example-group-5f6e7d8c9b",
+    "timestamp": "2026-01-09T00:08:00Z",
+    "actor": {
+      "login": "octo-human",
+      "id": 1000001,
+      "type": "User"
+    }
+  },
+  {
+    "activity_type": "branch_creation",
+    "before": "0000000000000000000000000000000000000000",
+    "after": "46234f52f94fd642cddc5505728ca22e35318a3d",
+    "ref": "refs/heads/dependabot/github_actions/example-group-5f6e7d8c9b",
+    "timestamp": "2026-01-10T00:09:00Z",
+    "actor": {
+      "login": "dependabot[bot]",
+      "id": 49699333,
+      "type": "Bot"
+    }
+  }
+]

@@ -26,12 +26,21 @@
 #                                                (classify.outputs.*)
 #   SC_ERRORS BC_ERRORS   per-job check-error counts (fail-closed inputs)
 #   USES_MISSING USES_ERROR  (uses-path-exists-check.sh outputs; optional)
+#   PROVENANCE_OUTCOME PROVENANCE_REASON
+#                    (pr-commit-provenance.sh outputs: ok | untrusted |
+#                    indeterminate). Anything other than "ok", including unset,
+#                    blocks approval (fail closed).
 #   GITHUB_OUTPUT GITHUB_STEP_SUMMARY   (Actions-provided) output/summary files
 #
 # Outputs (appended to $GITHUB_OUTPUT):
-#   decision       one of: approve | block | manual
+#   decision       one of: approve | block | manual | skip
+#                  skip = the PR head moved after this run started; a newer
+#                  run owns the PR, so this run changes nothing.
 #   risk_level     one of: low | medium | high
 #   blocked_labels space-separated blocked/* labels (may be empty)
+#   comment        true | false. Whether to post the blocking comment. False
+#                  when the only problem is an indeterminate provenance check
+#                  (nothing was proven wrong; the PR just needs a human).
 # Also writes a human-readable decision table to $GITHUB_STEP_SUMMARY.
 #
 set -euo pipefail
@@ -41,11 +50,17 @@ RISK_LEVEL="low"
 BLOCKED_LABELS=""
 REASONS=""
 MANUAL="false"
+# Manual-review causes other than an indeterminate provenance check. Used to
+# decide whether a blocking comment is worth posting.
+OTHER_MANUAL="false"
+PROVENANCE_OUTCOME="${PROVENANCE_OUTCOME:-}"
+PROVENANCE_REASON="${PROVENANCE_REASON:-}"
 
 # Fail CLOSED: any per-dependency check error or parse ambiguity
 # means the evaluation is partial — never approve on partial data.
 if [ "${PARSE_ERROR:-false}" = "true" ] || [ "${SC_ERRORS:-0}" -gt 0 ] || [ "${BC_ERRORS:-0}" -gt 0 ]; then
   MANUAL="true"
+  OTHER_MANUAL="true"
   RISK_LEVEL="high"
   REASONS="${REASONS}\n- Per-dependency checks incomplete (parse_error=${PARSE_ERROR:-false}, supply_chain_errors=${SC_ERRORS:-0}, breaking_check_errors=${BC_ERRORS:-0}) — fail-closed to manual review"
 fi
@@ -62,9 +77,32 @@ if [ -n "${USES_MISSING:-}" ]; then
 fi
 if [ "${USES_ERROR:-false}" = "true" ]; then
   MANUAL="true"
+  OTHER_MANUAL="true"
   RISK_LEVEL="high"
   REASONS="${REASONS}\n- Could not verify first-party uses: paths at the new ref, failing closed to manual review"
 fi
+
+# Commit provenance gate (pr-commit-provenance.sh). Every commit and push on
+# the PR branch must come from Dependabot. untrusted = evidence of another
+# author or pusher: manual review plus blocked/untrusted-commit. indeterminate
+# = provenance could not be proven (API error, lag, missing history): manual
+# review, no label. Unset or unknown values count as indeterminate.
+PROVENANCE_SHOWN="${PROVENANCE_OUTCOME:-unset}"
+case "$PROVENANCE_OUTCOME" in
+  ok) ;;
+  untrusted)
+    MANUAL="true"
+    OTHER_MANUAL="true"
+    RISK_LEVEL="high"
+    BLOCKED_LABELS="${BLOCKED_LABELS} blocked/untrusted-commit"
+    REASONS="${REASONS}\n- Commits on this PR were not all created and pushed by Dependabot (${PROVENANCE_REASON:-unknown}), manual review required"
+    ;;
+  *)
+    MANUAL="true"
+    RISK_LEVEL="high"
+    REASONS="${REASONS}\n- Commit provenance could not be verified (${PROVENANCE_REASON:-not checked}), failing closed to manual review"
+    ;;
+esac
 
 # Authoritative group-aware major gate: fetch-metadata's update-type
 # is the MAX semver across every dependency in the PR. Value format
@@ -143,9 +181,27 @@ if [ "$DECISION" = "approve" ] && [ "$SEMVER_TYPE" = "minor" ]; then
   RISK_LEVEL="medium"
 fi
 
+# Comment only when something concrete needs a human: a hard block, or a
+# manual-review cause other than an indeterminate provenance check.
+COMMENT="false"
+if [ "$DECISION" = "block" ] || { [ "$DECISION" = "manual" ] && [ "$OTHER_MANUAL" = "true" ]; }; then
+  COMMENT="true"
+fi
+
+# The head moved after this run started (a newer push). This run's analysis
+# is for an old head, so it changes nothing; the newer run decides.
+if [ "$PROVENANCE_OUTCOME" = "indeterminate" ] && [ "$PROVENANCE_REASON" = "head-moved" ]; then
+  DECISION="skip"
+  COMMENT="false"
+  BLOCKED_LABELS=""
+  REASONS="${REASONS}\n- PR head moved during evaluation; leaving the PR to the newer run"
+  echo "::notice::PR head moved during evaluation. A newer run is expected to evaluate the new head; until then nothing is approved, and the merge path still refuses a head whose commits or pushes are not Dependabot's."
+fi
+
 echo "decision=${DECISION}" >> "$GITHUB_OUTPUT"
 echo "risk_level=${RISK_LEVEL}" >> "$GITHUB_OUTPUT"
 echo "blocked_labels=${BLOCKED_LABELS}" >> "$GITHUB_OUTPUT"
+echo "comment=${COMMENT}" >> "$GITHUB_OUTPUT"
 
 # Write step summary
 {
@@ -168,6 +224,7 @@ echo "blocked_labels=${BLOCKED_LABELS}" >> "$GITHUB_OUTPUT"
   echo "| Update Type (max) | ${UPDATE_TYPE_META:-n/a} |"
   echo "| Dependency Group | ${DEP_GROUP:-—} |"
   echo "| Check Errors | supply=${SC_ERRORS:-0} breaking=${BC_ERRORS:-0} parse=${PARSE_ERROR:-false} |"
+  echo "| Commit provenance | ${PROVENANCE_SHOWN} ${PROVENANCE_REASON} |"
   echo "| Missing uses: paths | ${USES_MISSING:-none} (error=${USES_ERROR:-false}) |"
   echo "| Breaking Changes | ${HAS_BREAKING} |"
   echo "| Applies to Repo | ${APPLIES_TO_REPO} |"

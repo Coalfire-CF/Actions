@@ -49,6 +49,16 @@ if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   fi
   cat "$MOCK_PR_JSON"; exit 0
 fi
+# Provenance reads (scripts/pr-commit-provenance.sh): activity, compare, bare PR.
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *"/activity"*) cat "$MOCK_ACTIVITY"; exit 0 ;;
+    *"/compare/"*) cat "$MOCK_COMPARE"; exit 0 ;;
+  esac
+  for a in "$@"; do
+    if [[ "$a" =~ ^repos/[^/]+/[^/]+/pulls/[0-9]+$ ]]; then cat "$MOCK_PULL"; exit 0; fi
+  done
+fi
 # Green-gate read: REST check-runs for the head SHA (checks:read).
 if [ "$1" = "api" ] && printf '%s' "$*" | grep -q 'check-runs'; then
   if [ "${MOCK_CHECKS_FAIL:-0}" = "1" ]; then
@@ -97,6 +107,8 @@ run_helper() {
   : > "$WORK/trace"; : > "$WORK/viewcount"
   PATH="$BIN:$PATH" GH_TRACE="$WORK/trace" MOCK_PR_JSON="$WORK/pr.json" MOCK_CHECKS_JSON="$WORK/checks.json" MOCK_REVIEWS_JSON="$WORK/reviews.json" \
       MOCK_REJECT_WRITES="$reject" MOCK_FAIL_FIRST="$fail_first" MOCK_FAIL_ALL="$fail_all" MOCK_CHECKS_FAIL="${CF:-0}" MOCK_VIEW_COUNT="$WORK/viewcount" \
+      MOCK_PULL="${MOCK_PULLF:-$WORK/prov-pull.json}" MOCK_COMPARE="$WORK/prov-compare.json" \
+      MOCK_ACTIVITY="${MOCK_ACT:-$WORK/prov-activity.json}" ACTIVITY_LAG_RETRIES=0 \
     PR_NUMBER=123 REPO="Coalfire-CF/some-repo" MERGE_METHOD=squash DRY_RUN="$dry" BYPASS_REVIEW="${BR:-false}" RETRY_MAX=2 \
     bash "$HELPER" > "$WORK/out" 2>/dev/null
   LAST_RC=$?
@@ -106,7 +118,10 @@ run_helper() {
 
 # ---- PR-view metadata fixtures (author: gh --json reports Dependabot as
 #      app/dependabot; reviewDecision null = repo requires no reviews). ----
-SHA="deadbeefcafe"
+SHA="deadbeefcafedeadbeefcafedeadbeefcafedead"
+# shellcheck source=tests/lib/provenance-fixtures.sh
+. "${SCRIPT_DIR}/lib/provenance-fixtures.sh"
+provenance_fixtures "$WORK" "Coalfire-CF/some-repo" 123 "$SHA"
 AUTH="\"author\":{\"login\":\"app/dependabot\"},\"reviewDecision\":null"
 PV_OPEN="{\"state\":\"OPEN\",\"isDraft\":false,${AUTH},\"headRefOid\":\"${SHA}\"}"
 PV_DRAFT="{\"state\":\"OPEN\",\"isDraft\":true,${AUTH},\"headRefOid\":\"${SHA}\"}"
@@ -138,40 +153,40 @@ CK_SELF_PEND='{"check_runs":[
 #      the recorded trace contains ZERO write verbs (mock also set to reject). ----
 run_helper "$PV_OPEN" "$CK_GREEN" true 1
 [ "$LAST_RC" -eq 0 ] || fail "dry-run GREEN should exit 0 (got $LAST_RC)"
-echo "$OUT" | grep -q "WOULD-MERGE #123" || fail "dry-run GREEN should say WOULD-MERGE (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "dry-run issued a WRITE verb: $(echo "$TRACE" | grep -E "$WRITE_VERBS_RE")"
+grep -q "WOULD-MERGE #123" <<< "$OUT" || fail "dry-run GREEN should say WOULD-MERGE (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "dry-run issued a WRITE verb: $(grep -E "$WRITE_VERBS_RE" <<< "$TRACE")"
 echo "OK: dry-run GREEN → WOULD-MERGE, zero mutating calls (trace clean)"
 
 # ---- Case 2: GREEN + live → MERGED, and exactly one REST merge call recorded
 #      (via `gh api --method PUT .../merge`, never `gh pr merge`). ----
 run_helper "$PV_OPEN" "$CK_GREEN" false 0
 [ "$LAST_RC" -eq 0 ] || fail "live GREEN should exit 0 (got $LAST_RC)"
-echo "$OUT" | grep -q "MERGED #123" || fail "live GREEN should MERGE (got: $OUT)"
-[ "$(echo "$TRACE" | grep -cE 'pulls/[0-9]+/merge')" -eq 1 ] || fail "live GREEN must issue exactly one REST merge call"
-echo "$TRACE" | grep -qE '^pr merge' && fail "live GREEN must NOT use 'gh pr merge' (cannot bypass)"
+grep -q "MERGED #123" <<< "$OUT" || fail "live GREEN should MERGE (got: $OUT)"
+[ "$(grep -cE 'pulls/[0-9]+/merge' <<< "$TRACE")" -eq 1 ] || fail "live GREEN must issue exactly one REST merge call"
+grep -qE '^pr merge' <<< "$TRACE" && fail "live GREEN must NOT use 'gh pr merge' (cannot bypass)"
 echo "OK: live GREEN → MERGED, exactly one REST merge call (no gh pr merge)"
 
 # ---- Case 3: no-checks (wedged clean PR) + live → MERGED. ----
 run_helper "$PV_OPEN" "$CK_EMPTY" false 0
-echo "$OUT" | grep -q "MERGED #123" || fail "live no-checks (wedged) should MERGE (got: $OUT)"
+grep -q "MERGED #123" <<< "$OUT" || fail "live no-checks (wedged) should MERGE (got: $OUT)"
 echo "OK: live no-checks (wedged) → MERGED"
 
 # ---- Case 4: red / pending / draft / closed are NEVER merged (even live). ----
 run_helper "$PV_OPEN" "$CK_RED" false 0
-echo "$OUT" | grep -q "SKIP #123 (checks-FAIL)" || fail "RED should SKIP checks-FAIL (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "RED issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (checks-FAIL)" <<< "$OUT" || fail "RED should SKIP checks-FAIL (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "RED issued a WRITE verb but must never merge"
 echo "OK: RED → SKIP (no merge)"
 run_helper "$PV_OPEN" "$CK_PEND" false 0
-echo "$OUT" | grep -q "SKIP #123 (checks-PENDING)" || fail "PENDING should SKIP checks-PENDING (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "PENDING issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (checks-PENDING)" <<< "$OUT" || fail "PENDING should SKIP checks-PENDING (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "PENDING issued a WRITE verb but must never merge"
 echo "OK: PENDING → SKIP (no merge)"
 run_helper "$PV_DRAFT" "$CK_EMPTY" false 0
-echo "$OUT" | grep -q "SKIP #123 (state=OPEN,draft=true)" || fail "DRAFT should SKIP (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "DRAFT issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (state=OPEN,draft=true)" <<< "$OUT" || fail "DRAFT should SKIP (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "DRAFT issued a WRITE verb but must never merge"
 echo "OK: DRAFT → SKIP (no merge)"
 run_helper "$PV_CLOSED" "$CK_EMPTY" false 0
-echo "$OUT" | grep -q "SKIP #123 (state=MERGED,draft=false)" || fail "CLOSED should SKIP (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "CLOSED issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (state=MERGED,draft=false)" <<< "$OUT" || fail "CLOSED should SKIP (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "CLOSED issued a WRITE verb but must never merge"
 echo "OK: CLOSED → SKIP (no merge)"
 
 # ---- Case 5 (F2 regression): a transient pr-view failure on attempt 1 then a
@@ -179,41 +194,54 @@ echo "OK: CLOSED → SKIP (no merge)"
 #      goes to stderr (not into the captured JSON) and gh_read really retries. ----
 run_helper "$PV_OPEN" "$CK_GREEN" true 0 1
 [ "$LAST_RC" -eq 0 ] || fail "retry path should exit 0 (got $LAST_RC)"
-echo "$OUT" | grep -q "WOULD-MERGE #123" || fail "retry path should still WOULD-MERGE (got: $OUT)"
-[ "$(echo "$TRACE" | grep -cE 'pr view')" -eq 2 ] || fail "retry path should issue exactly two 'gh pr view' calls"
+grep -q "WOULD-MERGE #123" <<< "$OUT" || fail "retry path should still WOULD-MERGE (got: $OUT)"
+[ "$(grep -cE 'pr view' <<< "$TRACE")" -eq 2 ] || fail "retry path should issue exactly two 'gh pr view' calls"
 echo "OK: transient-then-success retry → WOULD-MERGE (log on stderr, JSON uncontaminated)"
 
 # ---- Case 6 (F3): a non-automation author is NEVER swept (even green + live). ----
 run_helper "$PV_HUMAN" "$CK_GREEN" false 0
 [ "$LAST_RC" -eq 0 ] || fail "human-authored should exit 0 (skip, got $LAST_RC)"
-echo "$OUT" | grep -q "SKIP #123 (author-not-allowlisted)" || fail "human-authored should SKIP author-not-allowlisted (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "human-authored issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (author-not-allowlisted)" <<< "$OUT" || fail "human-authored should SKIP author-not-allowlisted (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "human-authored issued a WRITE verb but must never merge"
 echo "OK: non-automation author → SKIP (author-not-allowlisted)"
 
 # ---- Case 6b: the ci-automerge-app's OWN PRs (automation-repo-bootstrap baseline
 #      proposals, labeled merge/approved) ARE swept — App slug in the default
 #      allowlist, both author representations. ----
 PV_APP="{\"state\":\"OPEN\",\"isDraft\":false,\"author\":{\"login\":\"app/ci-automerge-app\"},\"reviewDecision\":null,\"headRefOid\":\"${SHA}\"}"
+export MOCK_PULLF="$WORK/prov-pull-app.json" MOCK_ACT="$WORK/prov-activity-app.json"
 run_helper "$PV_APP" "$CK_GREEN" false 0
-echo "$OUT" | grep -q "MERGED #123" || fail "App-authored (app/ci-automerge-app) green PR should MERGE (got: $OUT)"
+grep -q "MERGED #123" <<< "$OUT" || fail "App-authored (app/ci-automerge-app) green PR should MERGE (got: $OUT)"
 PV_APPBOT="{\"state\":\"OPEN\",\"isDraft\":false,\"author\":{\"login\":\"ci-automerge-app[bot]\"},\"reviewDecision\":null,\"headRefOid\":\"${SHA}\"}"
 run_helper "$PV_APPBOT" "$CK_GREEN" false 0
-echo "$OUT" | grep -q "MERGED #123" || fail "App-authored (ci-automerge-app[bot]) green PR should MERGE (got: $OUT)"
+grep -q "MERGED #123" <<< "$OUT" || fail "App-authored (ci-automerge-app[bot]) green PR should MERGE (got: $OUT)"
 echo "OK: ci-automerge-app-authored PRs (bootstrap proposals) → MERGED (both author forms)"
+
+# ---- Case 6c: an App-authored PR is only swept when the App alone pushed it.
+#      A later push by anyone else (a person, or github-actions[bot] from a
+#      repo workflow) is refused on provenance, live, with zero writes. ----
+MOCK_ACT="$WORK/prov-activity-gha.json" run_helper "$PV_APP" "$CK_GREEN" false 1
+grep -q "SKIP #123 (provenance-pushed-by:github-actions\[bot\])" <<< "$OUT" || fail "App PR with a github-actions push should SKIP (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "App PR with a github-actions push issued a WRITE verb"
+MOCK_ACT="$WORK/prov-activity-human.json" run_helper "$PV_APP" "$CK_GREEN" false 1
+grep -q "SKIP #123 (provenance-pushed-by:octo-human)" <<< "$OUT" || fail "App PR with a human push should SKIP (got: $OUT)"
+grep -q '/compare/' <<< "$TRACE" && fail "App PR provenance must not read compare (pusher rule only)"
+unset MOCK_PULLF MOCK_ACT
+echo "OK: App-authored PR pushed by anyone but the App → SKIP (provenance-pushed-by)"
 
 # ---- Case 7 (F3): an unmet required review is NEVER swept WITHOUT bypass. ----
 run_helper "$PV_REVREQ" "$CK_GREEN" false 0
 [ "$LAST_RC" -eq 0 ] || fail "review-required should exit 0 (skip, got $LAST_RC)"
-echo "$OUT" | grep -q "SKIP #123 (review-REVIEW_REQUIRED)" || fail "review-required should SKIP (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "review-required issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (review-REVIEW_REQUIRED)" <<< "$OUT" || fail "review-required should SKIP (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "review-required issued a WRITE verb but must never merge"
 echo "OK: reviewDecision=REVIEW_REQUIRED (no bypass) → SKIP (no merge)"
 
 # ---- Case 8 (F1 regression): pr-view fails on EVERY attempt → gh_read must
 #      return non-zero so the caller reaches the pr-view-unavailable fail-closed
 #      SKIP (before the fix gh_read returned 0 and that branch was dead code). ----
 run_helper "$PV_OPEN" "$CK_GREEN" false 0 0 1
-echo "$OUT" | grep -q "SKIP #123 (pr-view-unavailable)" || fail "persistent read failure should hit pr-view-unavailable SKIP (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "persistent read failure issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (pr-view-unavailable)" <<< "$OUT" || fail "persistent read failure should hit pr-view-unavailable SKIP (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "persistent read failure issued a WRITE verb but must never merge"
 echo "OK: persistent pr-view failure → SKIP (pr-view-unavailable), fail-closed branch reachable"
 
 # ---- Case 9 (bypass): BYPASS_REVIEW=true + REVIEW_REQUIRED + green → MERGED via
@@ -221,37 +249,37 @@ echo "OK: persistent pr-view failure → SKIP (pr-view-unavailable), fail-closed
 #      actor, so an unmet code-owner review no longer blocks the merge. ----
 BR=true run_helper "$PV_REVREQ" "$CK_GREEN" false 0
 [ "$LAST_RC" -eq 0 ] || fail "bypass REVIEW_REQUIRED should exit 0 (got $LAST_RC)"
-echo "$OUT" | grep -q "MERGED #123" || fail "bypass REVIEW_REQUIRED should MERGE (got: $OUT)"
-[ "$(echo "$TRACE" | grep -cE 'pulls/[0-9]+/merge')" -eq 1 ] || fail "bypass merge must issue exactly one REST merge call"
+grep -q "MERGED #123" <<< "$OUT" || fail "bypass REVIEW_REQUIRED should MERGE (got: $OUT)"
+[ "$(grep -cE 'pulls/[0-9]+/merge' <<< "$TRACE")" -eq 1 ] || fail "bypass merge must issue exactly one REST merge call"
 echo "OK: BYPASS_REVIEW=true + REVIEW_REQUIRED → MERGED (REST, bypasses code-owner)"
 
 # ---- Case 10 (bypass safety): BYPASS_REVIEW=true + CHANGES_REQUESTED → SKIP.
 #      An explicit human "changes requested" is never overridden, bypass or not. ----
 BR=true run_helper "$PV_CHREQ" "$CK_GREEN" false 0
 [ "$LAST_RC" -eq 0 ] || fail "bypass CHANGES_REQUESTED should exit 0 (skip, got $LAST_RC)"
-echo "$OUT" | grep -q "SKIP #123 (review-CHANGES_REQUESTED)" || fail "CHANGES_REQUESTED must SKIP even in bypass mode (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "CHANGES_REQUESTED issued a WRITE verb but must never merge"
+grep -q "SKIP #123 (review-CHANGES_REQUESTED)" <<< "$OUT" || fail "CHANGES_REQUESTED must SKIP even in bypass mode (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "CHANGES_REQUESTED issued a WRITE verb but must never merge"
 echo "OK: BYPASS_REVIEW=true + CHANGES_REQUESTED → SKIP (human block never overridden)"
 
 # ---- Case 11 (bypass + check-runs unreadable): fail closed, never merge. ----
 BR=true CF=1 run_helper "$PV_REVREQ" "$CK_GREEN" false 0
-echo "$OUT" | grep -q "SKIP #123 (check-runs-unavailable)" || fail "unreadable check-runs should fail closed (got: $OUT)"
-echo "$TRACE" | grep -qE 'pulls/[0-9]+/merge' && fail "unreadable check-runs must never merge"
+grep -q "SKIP #123 (check-runs-unavailable)" <<< "$OUT" || fail "unreadable check-runs should fail closed (got: $OUT)"
+grep -qE 'pulls/[0-9]+/merge' <<< "$TRACE" && fail "unreadable check-runs must never merge"
 echo "OK: bypass + unreadable check-runs → SKIP (fail closed, no merge)"
 
 # ---- Case 12 (self-skip fix): auto-merge's OWN jobs in-flight + green repo check
 #      -> GREEN via IGNORE_CHECK_PREFIX exclusion -> MERGED. Without the exclusion
 #      this PR would wedge PENDING forever at PR-merge time. ----
 BR=true run_helper "$PV_REVREQ" "$CK_SELF" false 0
-echo "$OUT" | grep -q "MERGED #123" || fail "self-jobs-in-flight + green should MERGE (got: $OUT)"
-[ "$(echo "$TRACE" | grep -cE 'pulls/[0-9]+/merge')" -eq 1 ] || fail "should issue exactly one REST merge"
+grep -q "MERGED #123" <<< "$OUT" || fail "self-jobs-in-flight + green should MERGE (got: $OUT)"
+[ "$(grep -cE 'pulls/[0-9]+/merge' <<< "$TRACE")" -eq 1 ] || fail "should issue exactly one REST merge"
 echo "OK: own auto-merge jobs in-flight ignored → MERGED (self-skip fixed)"
 
 # ---- Case 13 (exclusion is scoped): a NON-excluded repo check still running
 #      -> PENDING -> SKIP (we don't merge over a real in-flight check). ----
 BR=true run_helper "$PV_REVREQ" "$CK_SELF_PEND" false 0
-echo "$OUT" | grep -q "SKIP #123 (checks-PENDING)" || fail "real pending check must still block (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "must not merge while a real check is pending"
+grep -q "SKIP #123 (checks-PENDING)" <<< "$OUT" || fail "real pending check must still block (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "must not merge while a real check is pending"
 echo "OK: real repo check pending (terraform) → SKIP (exclusion is scoped to auto-merge/*)"
 
 # ---- Case 14: stale approval from prior Dependabot head cannot authorize this head. ----
@@ -260,17 +288,36 @@ printf '%s' "$CK_GREEN" > "$WORK/checks.json"
 printf '%s' '[{"user":{"login":"app/ci-automerge-app"},"state":"APPROVED","commit_id":"old-head"}]' > "$WORK/stale-reviews.json"
 : > "$WORK/trace"
 PATH="$BIN:$PATH" GH_TRACE="$WORK/trace" MOCK_PR_JSON="$WORK/pr.json" MOCK_CHECKS_JSON="$WORK/checks.json" MOCK_REVIEWS_JSON="$WORK/stale-reviews.json" \
+  MOCK_PULL="$WORK/prov-pull.json" MOCK_COMPARE="$WORK/prov-compare.json" \
+  MOCK_ACTIVITY="$WORK/prov-activity.json" ACTIVITY_LAG_RETRIES=0 \
   PR_NUMBER=123 REPO="Coalfire-CF/some-repo" MERGE_METHOD=squash DRY_RUN=false BYPASS_REVIEW=true RETRY_MAX=2 \
   bash "$HELPER" > "$WORK/out" 2>/dev/null
 OUT="$(cat "$WORK/out")"; TRACE="$(cat "$WORK/trace")"
-echo "$OUT" | grep -q "SKIP #123 (approval-head-mismatch)" || fail "stale policy approval must not authorize current head (got: $OUT)"
-echo "$TRACE" | grep -qE "$WRITE_VERBS_RE" && fail "stale policy approval issued a merge"
+grep -q "SKIP #123 (approval-head-mismatch)" <<< "$OUT" || fail "stale policy approval must not authorize current head (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "stale policy approval issued a merge"
 echo "OK: stale policy approval from prior head → SKIP (no merge)"
+
+# ---- Case 15 (commit provenance): a person pushed the Dependabot head. The
+#      sweep must SKIP with the provenance reason, live, with zero writes. ----
+MOCK_ACT="$WORK/prov-activity-human.json" BR=true run_helper "$PV_REVREQ" "$CK_GREEN" false 1
+[ "$LAST_RC" -eq 0 ] || fail "human-pushed head should exit 0 (skip, got $LAST_RC)"
+grep -q "SKIP #123 (provenance-pushed-by:octo-human)" <<< "$OUT" || fail "human-pushed head should SKIP provenance (got: $OUT)"
+grep -qE "$WRITE_VERBS_RE" <<< "$TRACE" && fail "human-pushed head issued a WRITE verb"
+echo "OK: human-pushed Dependabot head → SKIP (provenance-pushed-by), zero writes"
+
+# ---- M2: the sweep surfaces provenance refusals as a warning + summary row. ----
+WF_RECONCILE="${REPO_ROOT}/.github/workflows/automation-dependabot-reconcile.yml"
+grep -qF '*"(provenance-"*)' "$WF_RECONCILE" || fail "reconcile loop does not match provenance SKIP lines"
+# shellcheck disable=SC2016  # literal workflow text
+grep -qF '::warning::commit provenance not proven for ${repo}#${num}' "$WF_RECONCILE" \
+  || fail "reconcile loop does not warn on provenance SKIP"
+grep -qF 'GITHUB_STEP_SUMMARY' "$WF_RECONCILE" || fail "reconcile loop does not write a step summary"
+echo "OK: reconcile loop warns and summarizes provenance refusals"
 
 # ---- Sweep search must exclude archived repos. They are read-only, so a merge
 #      there always 403s and fails the run (cs-joe-industries/furniture, 2026-09-25). ----
 WF="${REPO_ROOT}/.github/workflows/automation-dependabot-reconcile.yml"
-grep -E "gh search prs .*--label 'merge/approved'" "$WF" | grep -q -- '--archived=false' \
+grep -q -- '--archived=false' < <(grep -E "gh search prs .*--label 'merge/approved'" "$WF") \
   || fail "reconcile search does not pass --archived=false"
 echo "OK: reconcile search skips archived repos"
 

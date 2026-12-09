@@ -27,7 +27,11 @@
 # A PR is NEVER merged (defence-in-depth beyond the sweeper's label/state search
 # filter) when it is closed/draft, authored by anyone outside AUTHOR_ALLOWLIST
 # (the label alone is not trust — a triager can apply it; they cannot forge the
-# author), or its reviewDecision is CHANGES_REQUESTED (an explicit human block).
+# author), its branch carries a commit or push that did not come from Dependabot
+# (or, for App-authored PRs, a push not made by the App)
+# (scripts/pr-commit-provenance.sh, checked at the same HEAD_SHA used for the
+# approval check, the check-runs read, and the CAS merge), or its reviewDecision
+# is CHANGES_REQUESTED (an explicit human block).
 # reviewDecision == REVIEW_REQUIRED (an unmet *required* review, e.g. a code-owner
 # review a bot can neither give nor be named for) is skipped by default but merged
 # when BYPASS_REVIEW=true — the caller is merging AS a ruleset bypass actor (the
@@ -68,8 +72,9 @@ set -euo pipefail
 
 # Shared bounded-retry helper (grade-A #13): gh_read now delegates to with_retry
 # rather than carrying its own retry loop (one implementation, not three).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/retry-lib.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/retry-lib.sh"
+. "${SCRIPT_DIR}/retry-lib.sh"
 
 PR_NUMBER="${PR_NUMBER:?PR_NUMBER required}"
 REPO="${REPO:?REPO required (owner/name)}"
@@ -171,6 +176,51 @@ if [ "$author_ok" != "true" ]; then
   echo "SKIP #${PR_NUMBER} (author-not-allowlisted)"
   exit 0
 fi
+
+# Commit provenance (runs BEFORE the approval check, so a tainted PR always
+# reports why it was refused). The author does not change when someone else
+# pushes to the branch, so prove at HEAD_SHA that every commit and push came
+# from the trusted bot. Anything other than the exact line "PROVENANCE OK"
+# with exit 0 (missing script, crash, odd output) is a refusal. The child's
+# GITHUB_OUTPUT is unset so it cannot add outputs to the caller's step.
+provenance_profile=""
+# App-authored PRs (repo-bootstrap proposals, labeled merge/approved at
+# creation and merged by the reconcile sweep) carry no exact-head approval, so
+# the pusher rule is their only binding to what the App pushed. Their commits
+# are git-pushed with an unlinked, unsigned identity, so only the pusher rule
+# applies (PROFILE=app).
+case "$AUTHOR" in
+  app/dependabot|dependabot\[bot\]) provenance_profile="dependabot" ;;
+  app/ci-automerge-app|ci-automerge-app\[bot\]) provenance_profile="app" ;;
+  *)
+    # An AUTHOR_ALLOWLIST override admitted an author with no provenance
+    # profile. Nothing can prove who pushed its branch, so never merge it.
+    log "SKIP #${PR_NUMBER} (author '${AUTHOR}' has no commit provenance profile) — no merge"
+    echo "SKIP #${PR_NUMBER} (provenance-no-profile)"
+    exit 0
+    ;;
+esac
+{
+  prov_script="${SCRIPT_DIR}/pr-commit-provenance.sh"
+  prov_out=""
+  prov_rc=0
+  if [ -f "$prov_script" ]; then
+    prov_out="$(env -u GITHUB_OUTPUT REPO="$REPO" PR_NUMBER="$PR_NUMBER" HEAD_SHA="$HEAD_SHA" \
+      PROFILE="$provenance_profile" RETRY_MAX="$RETRY_MAX" bash "$prov_script")" || prov_rc=$?
+  else
+    prov_rc=127
+  fi
+  if [ "$prov_rc" -ne 0 ] || [ "$prov_out" != "PROVENANCE OK" ]; then
+    prov_reason="error"
+    prov_re='^PROVENANCE (UNTRUSTED|INDETERMINATE) ([][A-Za-z0-9._:/@-]+)$'
+    if [ "$prov_rc" -eq 0 ] && [[ "$prov_out" =~ $prov_re ]]; then
+      prov_reason="${BASH_REMATCH[2]}"
+    fi
+    log "SKIP #${PR_NUMBER} (commit provenance not proven at ${HEAD_SHA}: rc=${prov_rc} out='${prov_out}') — no merge"
+    echo "SKIP #${PR_NUMBER} (provenance-${prov_reason})"
+    exit 0
+  fi
+}
 
 # Dependabot approval must be bound to this exact head. A merge/approved label
 # survives synchronize events, so it cannot prove that OSV/Scorecard/breaking-
@@ -303,7 +353,7 @@ if gh api --method PUT "repos/${REPO}/pulls/${PR_NUMBER}/merge" \
   exit 0
 fi
 ERRTXT="$(cat "$MERGE_ERR" 2>/dev/null)"; rm -f "$MERGE_ERR"
-if printf '%s' "$ERRTXT" | grep -qiE '409|Head branch was modified|did not match|Conflict'; then
+if grep -qiE '409|Head branch was modified|did not match|Conflict' <<< "$ERRTXT"; then
   log "SKIP #${PR_NUMBER} (head moved after green-gate; CAS sha=${HEAD_SHA} rejected): ${ERRTXT}"
   echo "SKIP #${PR_NUMBER} (head-moved)"
   exit 0

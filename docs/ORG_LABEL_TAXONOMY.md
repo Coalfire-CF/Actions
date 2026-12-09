@@ -104,6 +104,7 @@ simultaneously on a single PR.
 | `blocked/missing-uses-path` | Bumped ref drops a first-party `uses:` path |
 | `blocked/analysis-error` | Automated analysis failed, needs manual check |
 | `blocked/terraform-no-tests` | Terraform dep, unit tests not yet available |
+| `blocked/untrusted-commit` | PR has commits or pushes not made by Dependabot |
 
 ## Color Reference
 

@@ -1,0 +1,75 @@
+{
+  "status": "ahead",
+  "ahead_by": 2,
+  "behind_by": 0,
+  "total_commits": 2,
+  "commits": [
+    {
+      "sha": "46234f52f94fd642cddc5505728ca22e35318a3d",
+      "author": {
+        "login": "dependabot[bot]",
+        "id": 49699333,
+        "type": "Bot"
+      },
+      "committer": {
+        "login": "web-flow",
+        "id": 19864447,
+        "type": "User"
+      },
+      "commit": {
+        "author": {
+          "name": "dependabot[bot]",
+          "email": "49699333+dependabot[bot]@users.noreply.github.com"
+        },
+        "committer": {
+          "name": "GitHub",
+          "email": "noreply@github.com"
+        },
+        "verification": {
+          "verified": true,
+          "reason": "valid"
+        }
+      },
+      "parents": [
+        {
+          "sha": "e989bac49964a3316c09bfa346c2e58643a92b1c"
+        }
+      ]
+    },
+    {
+      "sha": "4235c51a7276daa42e639fa8b479fd8abf61dce7",
+      "author": {
+        "login": "octo-human",
+        "id": 1000001,
+        "type": "User"
+      },
+      "committer": {
+        "login": "web-flow",
+        "id": 19864447,
+        "type": "User"
+      },
+      "commit": {
+        "author": {
+          "name": "Octo Human",
+          "email": "1000001+octo-human@users.noreply.github.com"
+        },
+        "committer": {
+          "name": "GitHub",
+          "email": "noreply@github.com"
+        },
+        "verification": {
+          "verified": true,
+          "reason": "valid"
+        }
+      },
+      "parents": [
+        {
+          "sha": "46234f52f94fd642cddc5505728ca22e35318a3d"
+        },
+        {
+          "sha": "acb91f03c0615cde84165d9abc4d7f0fc87aaa19"
+        }
+      ]
+    }
+  ]
+}

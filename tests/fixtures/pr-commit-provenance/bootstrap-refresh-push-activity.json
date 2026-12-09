@@ -1,0 +1,26 @@
+[
+  {
+    "activity_type": "push",
+    "before": "d9e12661f5776baf41ff9408ba15ef1ea8776a29",
+    "after": "c0d8ac83bbe0ab95a1bfbff6537d35b284309b39",
+    "ref": "refs/heads/bootstrap/baseline-v1.0.0",
+    "timestamp": "2026-01-11T00:10:00Z",
+    "actor": {
+      "login": "github-actions[bot]",
+      "id": 41898282,
+      "type": "Bot"
+    }
+  },
+  {
+    "activity_type": "branch_creation",
+    "before": "0000000000000000000000000000000000000000",
+    "after": "d9e12661f5776baf41ff9408ba15ef1ea8776a29",
+    "ref": "refs/heads/bootstrap/baseline-v1.0.0",
+    "timestamp": "2026-01-12T00:11:00Z",
+    "actor": {
+      "login": "ci-automerge-app[bot]",
+      "id": 1000002,
+      "type": "Bot"
+    }
+  }
+]

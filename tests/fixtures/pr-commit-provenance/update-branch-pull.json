@@ -1,0 +1,21 @@
+{
+  "number": 12,
+  "state": "open",
+  "commits": 2,
+  "user": {
+    "login": "dependabot[bot]",
+    "id": 49699333,
+    "type": "Bot"
+  },
+  "head": {
+    "sha": "4235c51a7276daa42e639fa8b479fd8abf61dce7",
+    "ref": "dependabot/github_actions/example-group-5f6e7d8c9b",
+    "repo": {
+      "full_name": "example-org/example-app"
+    }
+  },
+  "base": {
+    "sha": "acb91f03c0615cde84165d9abc4d7f0fc87aaa19",
+    "ref": "main"
+  }
+}

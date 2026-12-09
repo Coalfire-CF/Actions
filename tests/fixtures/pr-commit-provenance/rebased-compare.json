@@ -1,0 +1,40 @@
+{
+  "status": "ahead",
+  "ahead_by": 1,
+  "behind_by": 0,
+  "total_commits": 1,
+  "commits": [
+    {
+      "sha": "0fba2fa4f3c5734fbd506a88f3279ed6c096eab7",
+      "author": {
+        "login": "dependabot[bot]",
+        "id": 49699333,
+        "type": "Bot"
+      },
+      "committer": {
+        "login": "web-flow",
+        "id": 19864447,
+        "type": "User"
+      },
+      "commit": {
+        "author": {
+          "name": "dependabot[bot]",
+          "email": "49699333+dependabot[bot]@users.noreply.github.com"
+        },
+        "committer": {
+          "name": "GitHub",
+          "email": "noreply@github.com"
+        },
+        "verification": {
+          "verified": true,
+          "reason": "valid"
+        }
+      },
+      "parents": [
+        {
+          "sha": "e32084e4e9d4ed7ec246cf6b4085c0aa05b8c3a6"
+        }
+      ]
+    }
+  ]
+}
