@@ -67,9 +67,10 @@ merges or approves, but it does post the legibility comment.
    secrets of the repo's release environment: `release_environment`, default
    `mt-release`. The environment has one deployment branch rule, for the default
    branch, so only default-branch runs can read the key. GitHub matches the
-   rule against the run's ref (for `pull_request_target`, the PR's base
-   branch). A run from any other ref fails at the environment gate. It does
-   not fall back to other secrets.
+   rule against the run's ref, so the caller must trigger on `push` to the
+   default branch. A `pull_request` run, even a merged `closed` run, has ref
+   `refs/pull/<n>/merge` and is rejected at the environment gate. It does not
+   fall back to other secrets.
    `scripts/app-environment-provision.sh --apply` creates it and
    `--set-secret` stores each value. Without the key the policy stays
    `SKIP (no-app-token)` and the run shows a warning. The environment

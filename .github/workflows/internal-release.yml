@@ -9,10 +9,11 @@ name: "Internal: Release"
 # publishing. Deliberately NOT added: cosign/SLSA on this repo (consumed by
 # commit SHA, not tarball — signing buys nothing here).
 
+# push, not pull_request closed: the release job runs in mt-release, whose
+# branch rule admits only main, and a pull_request run (even a merged close)
+# has ref refs/pull/<n>/merge, which the environment gate rejects.
 on:
-  pull_request:
-    types:
-      - closed
+  push:
     branches:
       - main
   workflow_call:
@@ -111,7 +112,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [self-scan-gitleaks, self-scan-trivy, self-scan-actionlint]
-    # Release App key is an environment secret (default-branch runs only).
+    # Release App key is an environment secret: only a push to main (or a
+    # workflow_call from such a run) passes the branch rule.
     environment:
       name: mt-release
       deployment: false

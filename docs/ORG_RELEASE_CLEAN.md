@@ -200,10 +200,12 @@ driftctlGov) keep `publish_draft` off.
 | `COSIGN_PASSWORD` | With `cosign_sign` | cosign key password |
 
 The job runs in the GitHub Environment named by the `release_environment` input (default `mt-release`). Store these
-secrets there. The environment has one deployment branch rule, for the default branch, so a branch run cannot read
-them. `scripts/app-environment-provision.sh` creates and checks the environment. With the App secrets set, the
-workflow generates short-lived app tokens (1 hour expiry) for consistent permissions across public and private repos.
-Without them it falls back to `github.token` and shows a warning. Downstream repos pass these via `secrets: inherit`.
+secrets there. Trigger the caller with `push` to the default branch: a `pull_request` run, even a merged `closed` run,
+has ref `refs/pull/<n>/merge` and is rejected at the environment gate. The environment has one deployment branch rule,
+for the default branch, so a branch run cannot read them. `scripts/app-environment-provision.sh` creates and checks
+the environment. With the App secrets set, the workflow generates short-lived app tokens (1 hour expiry) for
+consistent permissions across public and private repos. Without them it falls back to `github.token` and shows a
+warning. Downstream repos pass these via `secrets: inherit`.
 
 The environment protects these secrets only when it is the only place they are stored. A same-name organization or
 repository secret stays readable from any branch, and is used when the environment has none.
