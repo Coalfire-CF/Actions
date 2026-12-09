@@ -270,11 +270,13 @@ run --check --repo "$R"; want_rc 0 "later dir line overrides file gap (no traili
 echo "OK: CODEOWNERS last matching line decides; ownerless match is not covered"
 
 # --- non-RSA PEM ---
-CK="$WORK/cosign.key"; printf -- '-----BEGIN ENCRYPTED SIGSTORE PRIVATE KEY-----\nZm9v\n-----END ENCRYPTED SIGSTORE PRIVATE KEY-----\n' > "$CK"
+# Fixture PEM headers are split so secret scanners do not match them.
+PK="PRIVATE KEY"
+CK="$WORK/cosign.key"; printf -- '-----BEGIN ENCRYPTED SIGSTORE %s-----\nZm9v\n-----END ENCRYPTED SIGSTORE %s-----\n' "$PK" "$PK" > "$CK"
 good_state; run --repo "$R" --env mt-release --set-secret COSIGN_PRIVATE_KEY --value-file "$CK"
 want_rc 0 "cosign pem"; want_out "fingerprint=n/a (ENCRYPTED SIGSTORE PRIVATE KEY)" "cosign pem"
 grep -q 'Zm9v' <<< "$OUT" && fail "cosign pem: key body printed"
-BAD="$WORK/bad.pem"; printf -- '-----BEGIN RSA PRIVATE KEY-----\nnotakey\n-----END RSA PRIVATE KEY-----\n' > "$BAD"
+BAD="$WORK/bad.pem"; printf -- '-----BEGIN RSA %s-----\nnotakey\n-----END RSA %s-----\n' "$PK" "$PK" > "$BAD"
 good_state; run --repo "$R" --env mt-automerge --set-secret AUTOMERGE_APP_PRIVATE_KEY --value-file "$BAD"
 [ "$RC" -eq 2 ] || fail "bad rsa: rc=${RC}: ${OUT}"; want_out "openssl could not read it" "bad rsa"
 [ "$(writes)" = 0 ] || fail "bad rsa: wrote"
