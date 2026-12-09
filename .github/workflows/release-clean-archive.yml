@@ -35,10 +35,22 @@ on:
         type: string
         default: 'CHANGELOG.md,release-please-config.json,.release-please-manifest.json,.gitignore,.gitattributes,CLAUDE.md,.claudeignore'
       cosign_sign:
-        description: 'Sign release artifacts with cosign (requires COSIGN_PRIVATE_KEY and COSIGN_PASSWORD org secrets)'
+        description: 'Sign release artifacts with cosign (requires COSIGN_PRIVATE_KEY and COSIGN_PASSWORD secrets, stored in the release environment)'
         required: false
         type: boolean
         default: true
+      release_environment:
+        description: >-
+          GitHub Environment that holds the release App key and the cosign key.
+          This job runs in it, so the keys are readable only from runs whose ref
+          passes the environment's branch rule. release-please.yml passes its
+          own release_environment input. This protects the keys only when the
+          environment is the only place they are stored: a same-name
+          organization or repository secret stays readable from any branch,
+          and is used when the environment has none.
+        required: false
+        type: string
+        default: 'mt-release'
     secrets:
       RELEASE_APP_ID:
         description: 'GitHub App ID for release auth (optional; falls back to github.token)'
@@ -60,6 +72,9 @@ jobs:
   release-clean:
     name: Clean Release Archive
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.release_environment }}
+      deployment: false
 
     steps:
     - name: Validate inputs
@@ -105,12 +120,14 @@ jobs:
       id: check-app
       env:
         APP_ID: ${{ secrets.RELEASE_APP_ID }}
+        RELEASE_ENVIRONMENT: ${{ inputs.release_environment }}
       run: |
         if [[ -n "${APP_ID}" ]]; then
           echo "available=true" >> "${GITHUB_OUTPUT}"
         else
           echo "available=false" >> "${GITHUB_OUTPUT}"
-          echo "::notice::GitHub App credentials not found — falling back to github.token"
+          echo "::warning::GitHub App credentials not found in environment '${RELEASE_ENVIRONMENT}'. Falling back to github.token."
+          echo "Release App token unavailable in environment \`${RELEASE_ENVIRONMENT}\`; fell back to github.token." >> "${GITHUB_STEP_SUMMARY}"
         fi
 
     - name: Generate GitHub App token

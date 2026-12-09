@@ -21,6 +21,13 @@
 #     is renamed to the new template name and gets the template's name:
 #   - caller job ids are left alone; they are part of check names
 #
+# Same-name repin (rollback): set REPIN_NAMES to a space- or comma-separated
+# list of current reusable stems (e.g. "automation-dependabot-auto-merge
+# release-please"). Callers of those reusables are then matched too, and
+# .../<name>.yml@<ref> becomes .../<name>.yml@ACTIONS_PIN # ACTIONS_TAG. Use it
+# to move callers back to an earlier release, because Dependabot never
+# downgrades. discover and apply honor it the same way.
+#
 # Env:
 #   ORG          default Coalfire-CF
 #   ACTIONS_PIN  40-hex SHA of the v1.0.0+ release   (rewrite, apply)
@@ -28,16 +35,20 @@
 #   TARGET_DIR   checkout to rewrite                  (rewrite)
 #   REPOS_FILE   repo list                            (apply)
 #   DRY_RUN      true (default) or false              (apply)
-#   BRANCH       default chore/actions-v1-workflow-names
+#   BRANCH       default chore/actions-v1-workflow-names, or
+#                chore/actions-repin-<ACTIONS_TAG> when REPIN_NAMES is set
 #   WORKDIR      default $HOME/.cache/workflow-rename-sweep
+#   REPIN_NAMES  optional same-name repin list (see above)
 #
 set -euo pipefail
 
 ORG="${ORG:-Coalfire-CF}"
 MODE="${MODE:?MODE required: discover | rewrite | apply}"
 DRY_RUN="${DRY_RUN:-true}"
+BRANCH_SET="${BRANCH:+1}"
 BRANCH="${BRANCH:-chore/actions-v1-workflow-names}"
 WORKDIR="${WORKDIR:-$HOME/.cache/workflow-rename-sweep}"
+[ -n "${PR_TITLE:-}" ] && PR_TITLE_SET=1
 PR_TITLE="${PR_TITLE:-ci: move Actions callers to the v1.0.0 workflow names}"
 # Commit identity: the operator's git config when set, else a bot identity, so
 # a runner with no global identity can still commit.
@@ -98,19 +109,32 @@ new_caller() {
   esac
 }
 
-USES_RE='Coalfire-CF/Actions/\.github/workflows/org-[a-z-]+\.ya?ml@'
+REPIN_NAMES="$(tr ',' ' ' <<< "${REPIN_NAMES:-}" | xargs)"
+for n in $REPIN_NAMES; do
+  [[ "$n" =~ ^[a-z0-9-]+$ ]] || die "REPIN_NAMES entry '${n}' must be a lower kebab-case workflow stem"
+done
+is_repin() { case " ${REPIN_NAMES} " in *" $1 "*) return 0 ;; esac; return 1; }
+
+if [ -n "$REPIN_NAMES" ]; then
+  USES_RE="Coalfire-CF/Actions/\\.github/workflows/(org-[a-z-]+|${REPIN_NAMES// /|})\\.ya?ml@"
+  [ "${PR_TITLE_SET:-}" = 1 ] || PR_TITLE="${PR_TITLE_REPIN:-ci: repin Actions reusable callers}"
+  # A repin never reuses the rename branch; the tag makes reruns distinct.
+  [ "$BRANCH_SET" = 1 ] || BRANCH="chore/actions-repin-${ACTIONS_TAG:-unknown}"
+else
+  USES_RE='Coalfire-CF/Actions/\.github/workflows/org-[a-z-]+\.ya?ml@'
+fi
 
 # rewrite_file <path>: rewrite uses: and actions_ref: lines in place.
 rewrite_file() {
   local f="$1" stem new
   while IFS= read -r stem; do
-    new="$(new_reusable "$stem")"
+    if is_repin "$stem"; then new="$stem"; else new="$(new_reusable "$stem")"; fi
     [ -n "$new" ] || die "$f: no mapping for ${stem}.yml"
     # Path, ref and any trailing "# vX" comment are replaced together.
     OLD="$stem" NEW="$new" PIN="$ACTIONS_PIN" TAG="$ACTIONS_TAG" perl -pi -e \
       'next if /^\s*#/; s{(Coalfire-CF/Actions/\.github/workflows/)\Q$ENV{OLD}\E\.ya?ml\@[A-Za-z0-9._/-]+(?:[ \t]*#.*)?}{$1$ENV{NEW}.yml\@$ENV{PIN} # $ENV{TAG}}g' \
       "$f"
-  done < <(grep -vE '^[[:space:]]*#' "$f" | grep -oE "${USES_RE}" | sed -E 's#.*/(org-[a-z-]+)\.ya?ml@#\1#' | sort -u)
+  done < <(grep -vE '^[[:space:]]*#' "$f" | grep -oE "${USES_RE}" | sed -E 's#.*/([a-z0-9-]+)\.ya?ml@#\1#' | sort -u)
   PIN="$ACTIONS_PIN" TAG="$ACTIONS_TAG" perl -pi -e \
     's{^(\s*actions_ref:\s*)[0-9a-fA-F]{40}.*}{$1$ENV{PIN} # $ENV{TAG}}' "$f"
 }
@@ -184,6 +208,13 @@ require_pin() {
 
 apply() {
   local repos repo dir out opened=0 skipped=0 planned=0 failed=0 url
+  if [ -n "$REPIN_NAMES" ]; then
+    COMMIT_BODY="Repins callers of ${REPIN_NAMES} to Coalfire-CF/Actions ${ACTIONS_TAG}."
+    PR_BODY="Repins the callers of \`${REPIN_NAMES}\` to Coalfire-CF/Actions ${ACTIONS_TAG} (\`${ACTIONS_PIN}\`). Dependabot does not downgrade, so a rollback uses this sweep. Opened by scripts/workflow-rename-sweep.sh."
+  else
+    COMMIT_BODY="Coalfire-CF/Actions v1.0.0 renamed its reusable workflows. Moves callers to the new paths, pinned to ${ACTIONS_TAG}. See docs/PIPELINE_NAMING.md in Coalfire-CF/Actions."
+    PR_BODY="Coalfire-CF/Actions ${ACTIONS_TAG} renamed its reusable workflows. This moves the callers to the new paths and pins them to \`${ACTIONS_PIN}\`. Rename table: Coalfire-CF/Actions docs/PIPELINE_NAMING.md. Opened by scripts/workflow-rename-sweep.sh."
+  fi
   [ -f "${REPOS_FILE:-}" ] || die "REPOS_FILE required"
   repos="$(cut -f1 "$REPOS_FILE" | grep -v '^[[:space:]]*$' | sort -u)"
   [ -n "$repos" ] || die "REPOS_FILE has no repos"
@@ -199,21 +230,25 @@ apply() {
     if [ "$rc" -eq 3 ]; then log "SKIP ${repo} (nothing to rewrite)"; skipped=$((skipped + 1)); continue; fi
     [ "$rc" -eq 0 ] || { log "FAIL ${repo}: rewrite rc=${rc}"; failed=$((failed + 1)); continue; }
     git -C "$dir" add -A .github/workflows
+    # A repin of a repo already at the target pin changes nothing.
+    if git -C "$dir" diff --cached --quiet; then
+      log "SKIP ${repo} (already at ${ACTIONS_TAG})"; skipped=$((skipped + 1)); continue
+    fi
     if [ "$DRY_RUN" != "false" ]; then
-      log "PLAN ${repo}: $(tr '\n' ';' <<< "$out")"
+      log "PLAN ${repo} (branch ${BRANCH}): $(tr '\n' ';' <<< "$out")"
       planned=$((planned + 1)); continue
     fi
     # A failure here must fail this repo only, not stop the sweep (set -e).
     if ! git -C "$dir" checkout -q -b "$BRANCH" \
        || ! git -C "$dir" -c user.name="${GIT_USER_NAME}" -c user.email="${GIT_USER_EMAIL}" commit -q -m "$PR_TITLE" \
-            -m "Coalfire-CF/Actions v1.0.0 renamed its reusable workflows. Moves callers to the new paths, pinned to ${ACTIONS_TAG}. See docs/PIPELINE_NAMING.md in Coalfire-CF/Actions."; then
+            -m "${COMMIT_BODY}"; then
       log "FAIL ${repo}: branch or commit"; failed=$((failed + 1)); continue
     fi
     if ! git -C "$dir" push -q -u origin "$BRANCH" 2>/dev/null; then
       log "FAIL ${repo}: push"; failed=$((failed + 1)); continue
     fi
     if url="$(gh pr create -R "${ORG}/${repo}" --head "$BRANCH" --title "$PR_TITLE" \
-        --body "Coalfire-CF/Actions ${ACTIONS_TAG} renamed its reusable workflows. This moves the callers to the new paths and pins them to \`${ACTIONS_PIN}\`. Rename table: Coalfire-CF/Actions docs/PIPELINE_NAMING.md. Opened by scripts/workflow-rename-sweep.sh." 2>&1)"; then
+        --body "${PR_BODY}" 2>&1)"; then
       echo "${repo}	${url}"; opened=$((opened + 1))
     else
       log "FAIL ${repo}: pr create: ${url}"; failed=$((failed + 1))

@@ -63,8 +63,20 @@ merges or approves, but it does post the legibility comment.
 1. Land this PR (before the v0.11 cut).
 1. Opt a repo in with `auto_release_patch: true` **in dry-run** (the default) and
    watch the marker comments on a few real release PRs.
-1. Configure org secrets `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY` (the release
-   App). Without them the policy stays `SKIP (no-app-token)`.
+1. Store `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY` (the release App) as
+   secrets of the repo's release environment: `release_environment`, default
+   `mt-release`. The environment has one deployment branch rule, for the default
+   branch, so only default-branch runs can read the key. GitHub matches the
+   rule against the run's ref, so the caller must trigger on `push` to the
+   default branch. A `pull_request` run, even a merged `closed` run, has ref
+   `refs/pull/<n>/merge` and is rejected at the environment gate. It does not
+   fall back to other secrets.
+   `scripts/app-environment-provision.sh --apply` creates it and
+   `--set-secret` stores each value. Without the key the policy stays
+   `SKIP (no-app-token)` and the run shows a warning. The environment
+   protects the key only when it is the only place it is stored: a same-name
+   organization or repository secret stays readable from any branch, and is
+   used when the environment has none.
 1. Flip `auto_release_patch_dry_run: false` for live auto-merge once the dry-run
    window looks correct.
 
@@ -79,7 +91,8 @@ jobs:
       auto_release_patch_dry_run: true    # log-only until validated; flip to false for live
       # auto_release_allow_zero_checks: false   # keep fail-closed unless a repo truly has no checks
       # actions_ref: <sha> # vX.Y.Z        # pin the decision logic to a release
-    secrets: inherit                       # must include RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY
+      # release_environment: mt-release    # environment that holds RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY
+    secrets: inherit
 ```
 
 Minor and major releases are unaffected — they always require a human merge.

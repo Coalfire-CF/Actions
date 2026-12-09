@@ -51,11 +51,17 @@ name: "Release: Release Please"
 #   Missing files/dirs in the exclusion lists are skipped gracefully (no failure).
 #
 # Authentication:
-#   This workflow supports an optional GitHub App for authentication. When the
-#   org-level secrets below are configured, app tokens are used instead of the
-#   default GITHUB_TOKEN — this ensures consistent permissions across public
-#   and private repos. If the secrets are not set, the workflow falls back to
-#   github.token automatically.
+#   This workflow supports an optional GitHub App for authentication. The jobs
+#   that use it run in the GitHub Environment named by release_environment
+#   (default mt-release). Store the secrets below there, with one deployment
+#   branch rule for the default branch, so only default-branch runs can read
+#   them (scripts/app-environment-provision.sh sets this up). When the secrets
+#   are set, app tokens are used instead of the default GITHUB_TOKEN, for
+#   consistent permissions across public and private repos. If they are not
+#   set, the workflow falls back to github.token and shows a warning.
+#   The environment protects the keys only when it is the only place they are
+#   stored: a same-name organization or repository secret stays readable from
+#   any branch, and is used when the environment has none.
 #     - RELEASE_APP_ID:          GitHub App ID (optional)
 #     - RELEASE_APP_PRIVATE_KEY: GitHub App private key in PEM format (optional)
 #
@@ -127,7 +133,7 @@ on:
         type: string
         default: 'CHANGELOG.md,release-please-config.json,.release-please-manifest.json,.gitignore,.gitattributes,CLAUDE.md,.claudeignore'
       cosign_sign:
-        description: 'Sign release artifacts with cosign (requires COSIGN_PRIVATE_KEY and COSIGN_PASSWORD org secrets)'
+        description: 'Sign release artifacts with cosign (requires COSIGN_PRIVATE_KEY and COSIGN_PASSWORD secrets, stored in the release environment)'
         required: false
         type: boolean
         default: true
@@ -176,6 +182,24 @@ on:
         required: false
         type: string
         default: 'main'
+      release_environment:
+        description: >-
+          GitHub Environment that holds the release App key and the cosign key.
+          The jobs that read them (release, auto-merge-patch, publish-release,
+          and release-clean) run in it, so the keys are readable only from runs
+          whose ref passes the environment's branch rule. Trigger the caller
+          with push to the default branch: a pull_request run, even a merged
+          close, has ref refs/pull/<n>/merge and is rejected at the
+          environment gate, with no fallback. Configure it with a
+          single branch rule for the default branch and store RELEASE_APP_ID,
+          RELEASE_APP_PRIVATE_KEY, COSIGN_PRIVATE_KEY and COSIGN_PASSWORD as
+          environment secrets. Override only to avoid a name collision. This
+          protects the keys only when the environment is the only place they
+          are stored: a same-name organization or repository secret stays
+          readable from any branch, and is used when the environment has none.
+        required: false
+        type: string
+        default: 'mt-release'
     outputs:
       release_created:
         description: Whether a release was created
@@ -215,7 +239,7 @@ jobs:
     runs-on: ubuntu-latest
     # Kill the closed-unmerged false-red fleet-wide (issue #149): release-please
     # has nothing to do on a PR that closed without merging. Non-PR events
-    # (push/schedule/dispatch) and merged PRs still run; downstream jobs already
+    # (push/schedule/dispatch) still run; downstream jobs already
     # chain off release_created, so no consumer edit is needed.
     # Also actor-gate: a Dependabot-actor run (dependabot-native merge or
     # dependabot-actor push) can't see RELEASE_APP secrets, so release-please
@@ -225,6 +249,13 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.merged == true) &&
       github.actor != 'dependabot[bot]'
+    # Release keys are environment secrets: only a push to the default branch
+    # passes the branch rule. A pull_request run (even a merged close, ref
+    # refs/pull/<n>/merge) is rejected at the environment gate, so callers
+    # trigger on push.
+    environment:
+      name: ${{ inputs.release_environment }}
+      deployment: false
 
     permissions:
       contents: write
@@ -245,12 +276,14 @@ jobs:
         id: check-app
         env:
           APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          RELEASE_ENVIRONMENT: ${{ inputs.release_environment }}
         run: |
           if [[ -n "${APP_ID}" ]]; then
             echo "available=true" >> "${GITHUB_OUTPUT}"
           else
             echo "available=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::GitHub App credentials not found — falling back to github.token"
+            echo "::warning::GitHub App credentials not found in environment '${RELEASE_ENVIRONMENT}'. Falling back to github.token. Release PRs opened by github.token trigger no CI."
+            echo "Release App token unavailable in environment \`${RELEASE_ENVIRONMENT}\`; fell back to github.token." >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Generate GitHub App token
@@ -312,6 +345,9 @@ jobs:
       needs.release.outputs.release_created != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment:
+      name: ${{ inputs.release_environment }}
+      deployment: false
     # Never cancel a merge mid-flight; serialize concurrent release runs per repo.
     concurrency:
       group: org-release-auto-patch-${{ github.repository }}
@@ -324,12 +360,13 @@ jobs:
         id: check-app
         env:
           APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          RELEASE_ENVIRONMENT: ${{ inputs.release_environment }}
         run: |
           if [[ -n "${APP_ID}" ]]; then
             echo "available=true" >> "${GITHUB_OUTPUT}"
           else
             echo "available=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::No GitHub App token — auto-merge-patch will refuse (a GITHUB_TOKEN merge fires no push event → unpublished release)."
+            echo "::warning::No GitHub App token in environment '${RELEASE_ENVIRONMENT}'. auto-merge-patch will refuse (a GITHUB_TOKEN merge fires no push event → unpublished release)."
           fi
 
       - name: Generate GitHub App token
@@ -382,6 +419,7 @@ jobs:
       exclude_dirs: ${{ inputs.clean_exclude_dirs }}
       exclude_files: ${{ inputs.clean_exclude_files }}
       cosign_sign: ${{ inputs.cosign_sign }}
+      release_environment: ${{ inputs.release_environment }}
     # N1: pass only the secrets release-clean consumes, not blanket inherit.
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
@@ -429,6 +467,9 @@ jobs:
       (needs.release.outputs.release_created == 'true' || needs.release.outputs.supply_chain == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment:
+      name: ${{ inputs.release_environment }}
+      deployment: false
     permissions:
       contents: write
     steps:
@@ -436,11 +477,14 @@ jobs:
         id: check-app
         env:
           APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          RELEASE_ENVIRONMENT: ${{ inputs.release_environment }}
         run: |
           if [[ -n "${APP_ID}" ]]; then
             echo "available=true" >> "${GITHUB_OUTPUT}"
           else
             echo "available=false" >> "${GITHUB_OUTPUT}"
+            echo "::warning::GitHub App credentials not found in environment '${RELEASE_ENVIRONMENT}'. Publishing with github.token."
+            echo "Release App token unavailable in environment \`${RELEASE_ENVIRONMENT}\`; published with github.token." >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Generate GitHub App token

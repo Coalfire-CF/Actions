@@ -110,6 +110,17 @@ jobs:
       - name: Check workflow file, display, and job names
         run: bash scripts/workflow-naming-check.sh .github/workflows
 
+  app-key-environment:
+    name: Guard - app keys run in an environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check every App-key job sets its environment
+        run: bash scripts/app-key-environment-check.sh .github/workflows
+
   no-main-refs:
     name: Guard — no mutable main refs (F36/N2 regression)
     runs-on: ubuntu-latest

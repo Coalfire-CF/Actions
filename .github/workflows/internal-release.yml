@@ -9,10 +9,11 @@ name: "Internal: Release"
 # publishing. Deliberately NOT added: cosign/SLSA on this repo (consumed by
 # commit SHA, not tarball — signing buys nothing here).
 
+# push, not pull_request closed: the release job runs in mt-release, whose
+# branch rule admits only main, and a pull_request run (even a merged close)
+# has ref refs/pull/<n>/merge, which the environment gate rejects.
 on:
-  pull_request:
-    types:
-      - closed
+  push:
     branches:
       - main
   workflow_call:
@@ -111,6 +112,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [self-scan-gitleaks, self-scan-trivy, self-scan-actionlint]
+    # Release App key is an environment secret: only a push to main (or a
+    # workflow_call from such a run) passes the branch rule.
+    environment:
+      name: mt-release
+      deployment: false
     # Merged-gate + actor-gate (issue #149): a Dependabot-actor run cannot see the
     # RELEASE_APP secrets (Actions-store only) and its read-only token can't push,
     # so release-please would 403. A skipped release self-heals — release-please
@@ -142,7 +148,7 @@ jobs:
             echo "available=true" >> "${GITHUB_OUTPUT}"
           else
             echo "available=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::GitHub App credentials not found — falling back to github.token"
+            echo "::warning::GitHub App credentials not found in environment 'mt-release'. Falling back to github.token."
           fi
 
       - name: Generate GitHub App token
@@ -168,6 +174,9 @@ jobs:
     name: Refresh caller example pins
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment:
+      name: mt-automerge
+      deployment: false
     needs: release
     if: needs.release.outputs.release_created == 'true'
     permissions:
@@ -233,6 +242,9 @@ jobs:
     name: Sync org workflow templates
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment:
+      name: mt-automerge
+      deployment: false
     needs: release
     if: needs.release.outputs.release_created == 'true'
     permissions:

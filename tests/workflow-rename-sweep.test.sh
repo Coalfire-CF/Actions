@@ -3,6 +3,7 @@
 # Meta-test for scripts/workflow-rename-sweep.sh MODE=rewrite (offline). Builds
 # a fake fleet checkout with bootstrap-named callers, a custom-named caller, a
 # commented example and an unrelated workflow, then asserts the exact result.
+# Also covers the same-name repin rule (REPIN_NAMES) used for rollbacks.
 
 set -uo pipefail
 
@@ -134,6 +135,73 @@ for variant in bare with; do
   fi
   echo "OK: actions_ref not added (${variant})"
 done
+
+# Same-name repin (rollback): REPIN_NAMES moves current-name callers to another
+# release; other reusables and commented examples stay put.
+R3="$WORK/r3"; mkdir -p "$R3/.github/workflows"
+NEWPIN=b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3
+cat > "$R3/.github/workflows/release-please.yml" <<EOF
+name: "Release: Release Please"
+jobs:
+  create-release:
+    uses: Coalfire-CF/Actions/.github/workflows/release-please.yml@${NEWPIN} # v1.8.0
+    secrets: inherit
+  # uses: Coalfire-CF/Actions/.github/workflows/release-please.yml@${NEWPIN} # v1.8.0
+EOF
+cat > "$R3/.github/workflows/ci-markdown.yml" <<EOF
+name: "CI: Markdown"
+jobs:
+  md:
+    uses: Coalfire-CF/Actions/.github/workflows/ci-markdown.yml@${NEWPIN} # v1.8.0
+EOF
+cp "$R3/.github/workflows/ci-markdown.yml" "$WORK/md.orig"
+out3="$(MODE=rewrite REPIN_NAMES="release-please,automation-dependabot-auto-merge" TARGET_DIR="$R3" ACTIONS_PIN="$PIN" ACTIONS_TAG=v1.7.4 bash "$SWEEP" 2>&1)" || fail "repin: rewrite failed: $out3"
+f3="$R3/.github/workflows/release-please.yml"
+[ -f "$f3" ] || fail "repin: caller renamed"
+grep -qF "    uses: Coalfire-CF/Actions/.github/workflows/release-please.yml@${PIN} # v1.7.4" "$f3" || fail "repin: uses: not repinned: $(cat "$f3")"
+grep -qF "  # uses: Coalfire-CF/Actions/.github/workflows/release-please.yml@${NEWPIN} # v1.8.0" "$f3" || fail "repin: commented example touched"
+cmp -s "$R3/.github/workflows/ci-markdown.yml" "$WORK/md.orig" || fail "repin: unlisted reusable was repinned"
+[ "$(grep -c '^rewrote ' <<< "$out3")" = "1" ] || fail "repin: expected 1 rewritten file: $out3"
+echo "OK: same-name repin rewrites only listed reusables"
+
+MODE=rewrite REPIN_NAMES="release-please" TARGET_DIR="$R3" ACTIONS_PIN="$PIN" ACTIONS_TAG=v1.7.4 bash "$SWEEP" >/dev/null 2>&1 \
+  || fail "repin: second run failed"
+grep -qF "release-please.yml@${PIN} # v1.7.4" "$f3" || fail "repin: second run changed the pin"
+echo "OK: repin second run keeps the target pin"
+
+MODE=rewrite REPIN_NAMES="Release_Please" TARGET_DIR="$R3" ACTIONS_PIN="$PIN" ACTIONS_TAG=v1.7.4 bash "$SWEEP" >/dev/null 2>&1 \
+  && fail "repin: invalid REPIN_NAMES accepted"
+echo "OK: invalid REPIN_NAMES refused"
+
+# apply (dry run, stubbed clone): a repin defaults to its own branch name, and
+# an explicit BRANCH still wins.
+SBIN="$WORK/sbin"; mkdir -p "$SBIN"
+cat > "$SBIN/gh" <<'MOCK'
+#!/usr/bin/env bash
+if [ "$1" = repo ] && [ "$2" = clone ]; then cp -R "$SRC_REPO" "$4" && exit 0; fi
+echo "mock gh: unexpected call: $*" >&2; exit 1
+MOCK
+chmod +x "$SBIN/gh"
+git -C "$R3" init -q && git -C "$R3" add -A && git -C "$R3" -c user.name=t -c user.email=t@t commit -qm init
+printf 'mod\n' > "$WORK/repos.txt"
+out4="$(PATH="$SBIN:$PATH" SRC_REPO="$R3" MODE=apply REPIN_NAMES=release-please REPOS_FILE="$WORK/repos.txt" WORKDIR="$WORK/wd" \
+  ACTIONS_PIN="$NEWPIN" ACTIONS_TAG=v1.8.0 bash "$SWEEP" 2>&1)" || fail "repin apply dry-run failed: $out4"
+grep -qF "PLAN mod (branch chore/actions-repin-v1.8.0)" <<< "$out4" || fail "repin branch default: $out4"
+out5="$(PATH="$SBIN:$PATH" SRC_REPO="$R3" MODE=apply REPIN_NAMES=release-please REPOS_FILE="$WORK/repos.txt" WORKDIR="$WORK/wd" \
+  BRANCH=ops/rollback ACTIONS_PIN="$NEWPIN" ACTIONS_TAG=v1.8.0 bash "$SWEEP" 2>&1)" || fail "repin apply with BRANCH failed: $out5"
+grep -qF "PLAN mod (branch ops/rollback)" <<< "$out5" || fail "explicit BRANCH ignored: $out5"
+echo "OK: repin apply uses chore/actions-repin-<tag> unless BRANCH is set"
+# A repo already at the target pin is skipped, not planned.
+out6="$(PATH="$SBIN:$PATH" SRC_REPO="$R3" MODE=apply REPIN_NAMES=release-please REPOS_FILE="$WORK/repos.txt" WORKDIR="$WORK/wd" \
+  ACTIONS_PIN="$PIN" ACTIONS_TAG=v1.7.4 bash "$SWEEP" 2>&1)" || fail "repin at-pin apply failed: $out6"
+grep -qF "SKIP mod (already at v1.7.4)" <<< "$out6" || fail "already-at-pin repo not skipped: $out6"
+grep -q "PLAN mod" <<< "$out6" && fail "already-at-pin repo was planned: $out6"
+echo "OK: repin skips a repo already at the target pin"
+
+# Without REPIN_NAMES, current-name callers do not match (rc 3).
+MODE=rewrite TARGET_DIR="$R3" ACTIONS_PIN="$NEWPIN" ACTIONS_TAG=v1.8.0 bash "$SWEEP" >/dev/null 2>&1
+[ $? -eq 3 ] || fail "no REPIN_NAMES: current-name callers should not match"
+echo "OK: current names ignored without REPIN_NAMES"
 
 # Guard: a bad pin is refused.
 MODE=rewrite TARGET_DIR="$REPO" ACTIONS_PIN=main ACTIONS_TAG=v1.0.0 bash "$SWEEP" >/dev/null 2>&1 && fail "non-SHA pin accepted"

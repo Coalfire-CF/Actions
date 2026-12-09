@@ -196,10 +196,19 @@ driftctlGov) keep `publish_draft` off.
 |--------|----------|-------------|
 | `RELEASE_APP_ID` | No | GitHub App ID for the release automation app |
 | `RELEASE_APP_PRIVATE_KEY` | No | GitHub App private key (PEM format) |
+| `COSIGN_PRIVATE_KEY` | With `cosign_sign` | cosign signing key |
+| `COSIGN_PASSWORD` | With `cosign_sign` | cosign key password |
 
-When configured as **org-level secrets**, the workflow generates short-lived app tokens (1 hour expiry) for consistent
-permissions across public and private repos. If the secrets are not set, the workflow falls back to `github.token`
-automatically. Downstream repos pass these via `secrets: inherit`.
+The job runs in the GitHub Environment named by the `release_environment` input (default `mt-release`). Store these
+secrets there. Trigger the caller with `push` to the default branch: a `pull_request` run, even a merged `closed` run,
+has ref `refs/pull/<n>/merge` and is rejected at the environment gate. The environment has one deployment branch rule,
+for the default branch, so a branch run cannot read them. `scripts/app-environment-provision.sh` creates and checks
+the environment. With the App secrets set, the workflow generates short-lived app tokens (1 hour expiry) for
+consistent permissions across public and private repos. Without them it falls back to `github.token` and shows a
+warning. Downstream repos pass these via `secrets: inherit`.
+
+The environment protects these secrets only when it is the only place they are stored. A same-name organization or
+repository secret stays readable from any branch, and is used when the environment has none.
 
 ## Security Controls
 
@@ -260,9 +269,10 @@ result, and the runner is destroyed when the job finishes.
 It is skipped with a log message. The workflow continues without error.
 
 **Q: Does this need any additional secrets?**
-Optionally. If the org-level secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` are configured, the workflow uses a
-GitHub App for authentication with short-lived tokens (1 hour). If not configured, it falls back to `github.token`
-automatically. Downstream repos should use `secrets: inherit` to pass these through.
+Optionally. If `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` are stored in the release environment (see Secrets
+Reference), the workflow uses a GitHub App for authentication with short-lived tokens (1 hour). If not, it falls back
+to `github.token` and shows a warning. Signing also needs `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` there. Downstream
+repos should use `secrets: inherit` to pass these through.
 
 **Q: Can someone inject malicious input through the exclusion lists?**
 Inputs are validated against a strict allowlist regex (`^[a-zA-Z0-9._/,-]+$`) and checked for path traversal (`..`).
