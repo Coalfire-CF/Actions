@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.8.0](https://github.com/Coalfire-CF/Actions/compare/v1.7.4...v1.8.0) (2026-12-10)
+
+
+### Features
+
+* **security:** run App-key jobs in default-branch environments ([#404](https://github.com/Coalfire-CF/Actions/issues/404)) ([41dd46f](https://github.com/Coalfire-CF/Actions/commit/41dd46f040a8205b7ff5663a6b856a79087575d6))
+
+
+### Bug Fixes
+
+* **auto-merge:** require bot-only commits and pushes before merging ([#402](https://github.com/Coalfire-CF/Actions/issues/402)) ([09e28c1](https://github.com/Coalfire-CF/Actions/commit/09e28c18b360ee8c2d7b9faaa4950e7a30e80f3b))
+* **test:** keep fake PEM fixtures out of the secret scan ([#405](https://github.com/Coalfire-CF/Actions/issues/405)) ([fc832f4](https://github.com/Coalfire-CF/Actions/commit/fc832f4da1ecd4c44b231094cffdcaee31564d99))
+
+
+### Miscellaneous
+
+* **bootstrap:** stop rendering setup-bot-access for private repos ([#407](https://github.com/Coalfire-CF/Actions/issues/407)) ([d4bff8d](https://github.com/Coalfire-CF/Actions/commit/d4bff8d6e5fe876c646f3ddbf36271a08fa2b0b9))
+
 ## [1.7.4](https://github.com/Coalfire-CF/Actions/compare/v1.7.3...v1.7.4) (2026-12-03)
 
 
