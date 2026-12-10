@@ -18,6 +18,15 @@ on:
         required: false
         type: string
         default: ''
+      pr_comment:
+        description: >-
+          When to post the validate output as a PR comment: "always" (default), "failure" (only when
+          init or validate fails; an earlier failure comment is updated once it passes), or "never". The comment
+          is sticky per working_directory, so re-runs edit it instead of adding a new one. The output is
+          always written to the job summary.
+        required: false
+        type: string
+        default: 'always'
     secrets:
       SLACK_BOT_TOKEN:
         description: 'Slack bot token for failure notifications (required if slack_channel_id is set)'
@@ -136,23 +145,106 @@ jobs:
         set -e
         exit "$RC"
 
-    - name: Create comment
+    - name: Write job summary
+      if: always()
+      env:
+        WORKDIR: ${{ inputs.working_directory || '.' }}
+        OUTCOME: ${{ steps.validate.outcome }}
+      run: |
+        {
+          echo "### Terraform validate: \`${WORKDIR}\` (${OUTCOME:-not run})"
+          echo '~~~~text'
+          if [ -f "$GITHUB_WORKSPACE/validate_output.txt" ]; then cat "$GITHUB_WORKSPACE/validate_output.txt"; else echo "validate did not run (init or an earlier step failed; see the job log)"; fi
+          echo '~~~~'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upsert PR comment
       # always() so the diagnostics comment still posts when validate FAILS
-      # (the step above now exits non-zero on invalid Terraform).
-      if: always() && github.event_name == 'pull_request'
+      # (the step above exits non-zero on invalid Terraform).
+      if: always() && github.event_name == 'pull_request' && inputs.pr_comment != 'never'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        WORKDIR: ${{ inputs.working_directory || '.' }}
+        PR_COMMENT: ${{ inputs.pr_comment || 'always' }}
+        VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         script: |
           const fs = require('fs');
-          const issue_number = context.issue.number;
-          const result = fs.readFileSync(process.env.GITHUB_WORKSPACE + '/validate_output.txt', 'utf8');
-          github.rest.issues.createComment({
+          const mode = process.env.PR_COMMENT;
+          if (!['always', 'failure', 'never'].includes(mode)) {
+            core.setFailed(`pr_comment must be always, failure or never (got '${mode}')`);
+            return;
+          }
+          if (mode === 'never') return; // also guarded by the step's if:, kept for direct callers
+          const workdir = process.env.WORKDIR;
+          // 'skipped'/empty means init or an earlier step failed before validate ran: treat it as a failure.
+          const passed = process.env.VALIDATE_OUTCOME === 'success';
+          const path = process.env.GITHUB_WORKSPACE + '/validate_output.txt';
+          const result = fs.existsSync(path)
+            ? fs.readFileSync(path, 'utf8')
+            : 'terraform validate did not run (init or an earlier step failed; see the job log).';
+
+          // One sticky comment per working_directory, so matrix callers get one comment per
+          // directory and re-runs edit it in place (ci-terratest's marker pattern, but paginated so a
+          // PR with more than 100 comments still finds it).
+          const marker = `<!-- org-terraform-validate:${workdir} -->`;
+          const comments = await github.paginate(github.rest.issues.listComments, {
             owner: context.repo.owner,
             repo: context.repo.repo,
-            issue_number: issue_number,
-            body: `Terraform validation output:\n\`\`\`\n${result}\n\`\`\``
+            issue_number: context.issue.number,
+            per_page: 100
           });
+          // Two runs for the same directory can race and both create a comment. Keep the oldest and
+          // delete the rest, so a stale duplicate never survives.
+          const matches = comments.filter(c => c.body && c.body.startsWith(marker)).sort((a, b) => a.id - b.id);
+          const mine = matches[0];
+          const dupes = matches.slice(1);
+
+          // failure mode: stay silent on a pass unless an earlier failure comment needs correcting.
+          if (mode === 'failure' && passed && !mine) return;
+
+          const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+          const title = passed ? 'passed' : 'FAILED';
+          let output = result;
+          if (output.length > 60000) output = '...(truncated; see the job summary)\n' + output.slice(-60000);
+          // Fence longer than any backtick run in the output, so ``` in the output cannot close it.
+          const longest = Math.max(0, ...(output.match(/`+/g) || []).map(r => r.length));
+          const fence = '`'.repeat(Math.max(3, longest + 1));
+          const body = `${marker}\nTerraform validate ${title} for \`${workdir}\` ([run](${runUrl})):\n${fence}\n${output}\n${fence}`;
+
+          // Fork and Dependabot PRs get a read-only token: the comment write returns 403. The output
+          // is in the job summary, so warn instead of failing the job (and paging Slack).
+          try {
+            if (mine) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: mine.id,
+                body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body
+              });
+            }
+            for (const d of dupes) {
+              await github.rest.issues.deleteComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: d.id
+              });
+            }
+          } catch (e) {
+            if (e.status === 403) {
+              core.warning(`Could not write the validate PR comment (read-only token, e.g. fork PR): ${e.message}`);
+            } else {
+              throw e;
+            }
+          }
   notify-failure:
     name: Notify on failure
     needs: verify
