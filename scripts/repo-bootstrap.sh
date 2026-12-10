@@ -39,7 +39,6 @@
 #   PR_LABELS        optional — comma-separated (default
 #                    "bootstrap/proposed,merge/approved")
 #   BRANCH_PREFIX    optional — default "bootstrap/" (branch: bootstrap/baseline-<version>)
-#   VISIBILITY       optional — public|private; detected from metadata if unset
 #   IS_TERRAFORM     optional — true|false; detected via languages API if unset
 #   IS_GO            optional — true|false; detected if unset: languages API
 #                    lists Go AND go.mod exists at the repo root
@@ -105,7 +104,7 @@ probe_path() {
   rm -f "$errf"; return 0
 }
 
-# ---- Gate 1: repo metadata (archived / fork / topic / visibility) ----
+# ---- Gate 1: repo metadata (archived / fork / topic) ----
 if ! META="$(gh_read api "repos/${TARGET_REPO}")"; then
   log "SKIP ${TARGET_REPO} (could not read repo metadata — failing closed)"
   echo "SKIP ${TARGET_REPO} (read-unavailable)"
@@ -113,10 +112,8 @@ if ! META="$(gh_read api "repos/${TARGET_REPO}")"; then
 fi
 ARCHIVED="$(printf '%s' "$META" | jq -r '.archived // false')"
 FORK="$(printf '%s' "$META" | jq -r '.fork // false')"
-DETECTED_VISIBILITY="$(printf '%s' "$META" | jq -r '.visibility // "private"')"
 DEFAULT_BRANCH="$(printf '%s' "$META" | jq -r '.default_branch // "main"')"
 HAS_EXEMPT_TOPIC="$(printf '%s' "$META" | jq -r '(.topics // []) | any(. == "bootstrap-exempt")')"
-VISIBILITY="${VISIBILITY:-$DETECTED_VISIBILITY}"
 
 [ "$ARCHIVED" = "true" ] && { echo "SKIP ${TARGET_REPO} (archived)"; exit 0; }
 [ "$FORK" = "true" ] && { echo "SKIP ${TARGET_REPO} (fork)"; exit 0; }
@@ -152,7 +149,7 @@ PR_STATE="$(printf '%s' "$PRS" | jq -r --arg pre "$BRANCH_PREFIX" '
 [ "$PR_STATE" = "open" ] && { echo "SKIP ${TARGET_REPO} (pr-open)"; exit 0; }
 [ "$PR_STATE" = "declined" ] && { echo "SKIP ${TARGET_REPO} (declined)"; exit 0; }
 
-# ---- Classify: terraform (languages API) and visibility ----
+# ---- Classify: terraform and go (languages API) ----
 if [ -z "${IS_TERRAFORM:-}" ]; then
   if LANGS="$(gh_read api "repos/${TARGET_REPO}/languages")"; then
     IS_TERRAFORM="$(printf '%s' "$LANGS" | jq -r 'has("HCL")')"
@@ -184,7 +181,7 @@ rm -rf "$RENDER_DIR"; mkdir -p "$RENDER_DIR"
 REPO_NAME="${TARGET_REPO#*/}"
 STAGGER_SLOT="$(bash "${SCRIPT_DIR}/stagger-slot.sh" "$REPO_NAME")"
 
-render_set() { # $1 = template subset dir (common|terraform|go|private)
+render_set() { # $1 = template subset dir (common|terraform|go)
   local src="${TEMPLATE_DIR}/$1"
   [ -d "$src" ] || return 0
   ( cd "$src" && find . -type f -name '*.tmpl' -print0 ) | while IFS= read -r -d '' rel; do
@@ -199,7 +196,6 @@ render_set() { # $1 = template subset dir (common|terraform|go|private)
 render_set common
 [ "$IS_TERRAFORM" = "true" ] && render_set terraform
 [ "$IS_GO" = "true" ] && render_set go
-[ "$VISIBILITY" = "private" ] && render_set private
 
 # ---- Docs-migration guard: never ship empty partials next to a real README ----
 # The terraform set ships .terraform-docs.yml (output.mode: replace) plus stub
