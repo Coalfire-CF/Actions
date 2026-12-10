@@ -151,26 +151,26 @@ echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (9 files)" || fail "
 echo "$TRACE" | grep -qE "$WRITE_RE" && fail "dry-run issued a WRITE: $(echo "$TRACE" | grep -E "$WRITE_RE")"
 echo "OK: dry-run generic public → WOULD-BOOTSTRAP (9 files), zero mutating calls"
 
-# ---- Case 2: dry-run, terraform private → common(9) + terraform(3) + private(1) = 13. ----
+# ---- Case 2: dry-run, terraform private → common + terraform templates; private adds none. ----
 # NOTE: this count is DERIVED FROM THE TEMPLATE INVENTORY on disk, i.e. the number
-# of *.tmpl files under templates/bootstrap/{common,terraform,private}. If you add
+# of *.tmpl files under templates/bootstrap/{common,terraform}. If you add
 # or delete a template, update this number in the SAME change. A failure here means
 # the inventory moved, not that the bootstrapper broke — the assertion is a tripwire
 # for accidental template loss, so keep it an exact count rather than a lower bound.
 run_helper "$META_PRIV" "$LANGS_HCL" "$PRS_NONE" "" true 1
-echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (17 files)" || fail "terraform+private dry-run should propose 17 files (got: $OUT)"
-echo "OK: dry-run terraform private → WOULD-BOOTSTRAP (17 files)"
+echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (16 files)" || fail "terraform+private dry-run should propose 16 files (got: $OUT)"
+echo "OK: dry-run terraform private → WOULD-BOOTSTRAP (16 files)"
 
 # ---- Case 2b: terraform repo that ALREADY has a README.md → the terraform-docs
 #      baseline (.terraform-docs.yml, .pre-commit-config.yaml, _header.md,
-#      _footer.md) must be dropped, leaving 17 - 4 = 13. Shipping stub partials
+#      _footer.md) must be dropped, leaving 16 - 4 = 12. Shipping stub partials
 #      next to a real README would make the first terraform-docs run replace it
 #      from the stubs and destroy the authored prose; migrating an existing
 #      README belongs to the docs sweep. ----
 run_helper "$META_PRIV" "$LANGS_HCL" "$PRS_NONE" "README.md" true 1
-echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (13 files)" || fail "existing README should drop the 4 docs files, leaving 13 (got: $OUT)"
+echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (12 files)" || fail "existing README should drop the 4 docs files, leaving 12 (got: $OUT)"
 echo "$OUT" | grep -q "_header.md" && fail "stub partials must not be proposed when README.md exists"
-echo "OK: existing README.md → terraform-docs baseline dropped (13 files)"
+echo "OK: existing README.md → terraform-docs baseline dropped (12 files)"
 
 # ---- Case 3: adopted repo (release-please.yml present) → SKIP (compliant). ----
 run_helper "$META_PUB" "$LANGS_NONE" "$PRS_NONE" ".github/workflows/release-please.yml" true 1
@@ -203,7 +203,7 @@ run_helper "$META_PUB" "$LANGS_NONE" "$PRS_NONE" "go.mod" true 1
 echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (9 files)" || fail "non-Go repo must get the common set only, 9 (got: $OUT)"
 # Negative: terraform repo with terratest Go under test/ and no root go.mod.
 run_helper "$META_PRIV" "$LANGS_HCL_GO" "$PRS_NONE" "" true 1
-echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (17 files)" || fail "terraform+terratest without root go.mod must stay at 17 (got: $OUT)"
+echo "$OUT" | grep -q "WOULD-BOOTSTRAP Coalfire-CF/new-repo (16 files)" || fail "terraform+terratest without root go.mod must stay at 16 (got: $OUT)"
 # Never overwrite: an existing govulncheck caller is dropped.
 run_helper "$META_PUB" "$LANGS_GO" "$PRS_NONE" "go.mod
 .github/workflows/ci-security-govulncheck.yml" true 1
