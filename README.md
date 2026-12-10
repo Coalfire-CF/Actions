@@ -28,7 +28,7 @@ Called by downstream repos on pull requests.
 | Trivy PR | `ci-security-trivy.yml` | Security scanning of changed Terraform files |
 | Gitleaks | `ci-security-gitleaks.yml` | Secret detection on PR commits |
 | Govulncheck | `ci-security-govulncheck.yml` | Known-vulnerability scan for Go modules (reachable code only). Takes `working_directory` (default `.`) ([docs](docs/ORG_GOVULNCHECK.md)) |
-| Terraform Validate | `ci-terraform-validate.yml` | `terraform init` + `terraform validate` with PR comment. Takes `working_directory` (default `.`) — **repos with no root module must set or matrix it**, or the gate validates an empty directory |
+| Terraform Validate | `ci-terraform-validate.yml` | `terraform init` + `terraform validate` with a sticky PR comment per directory. Takes `working_directory` (default `.`) — **repos with no root module must set or matrix it**, or the gate validates an empty directory — and `pr_comment` (`always` default, `failure`, `never`) |
 | Terraform fmt | `ci-terraform-format.yml` | Format check and auto-fix for Terraform files |
 | Terraform Docs | `ci-terraform-docs.yml` | Verifies `README.md` matches the module; never pushes. Authors regenerate locally with the pinned pre-commit hook. Drift fails human PRs with the diff and warns on Dependabot PRs ([docs](docs/ORG_TERRAFORM_DOCS.md)) |
 | Terraform Plan | `deploy-terraform-plan.yml` | Terraform plan with PR comment |
@@ -117,8 +117,8 @@ jobs:
     with:
       terraform_version: '1.15.7' # or omit to use .terraform-version
     secrets:
-      APP_CLIENT_ID: ${{ secrets.APP_CLIENT_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+      TF_VALIDATE_APP_CLIENT_ID: ${{ secrets.TF_VALIDATE_APP_CLIENT_ID }}
+      TF_VALIDATE_APP_PRIVATE_KEY: ${{ secrets.TF_VALIDATE_APP_PRIVATE_KEY }}
 
 # Public repo — no app credentials needed
 jobs:
@@ -126,6 +126,37 @@ jobs:
     uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-validate.yml@ed2f18b2b505b44086972d3a782a2820cc1c0fe4 # v1.7.4
     with:
       terraform_version: '1.15.7' # or omit to use .terraform-version
+```
+
+### Terraform Validate — PR comments
+
+The validate output is posted as one PR comment per `working_directory`, edited in place on every re-run (marker
+`<!-- org-terraform-validate:<dir> -->`), and always written to the job summary. `pr_comment` controls when the
+comment is posted:
+
+| `pr_comment` | Behaviour |
+|---|---|
+| `always` (default) | Comment on every run, pass or fail |
+| `failure` | Comment only when init or validate fails; an earlier failure comment is updated to "passed" once fixed |
+| `never` | No PR comment; the job summary still has the output |
+
+On fork and Dependabot PRs the token is read-only, so the comment write is skipped with a warning instead of
+failing the job. If two runs for one directory race and both comment, the next run keeps the oldest and deletes
+the rest.
+
+A repo that matrixes over many directories should use `failure`, so a clean PR gets no validate comments:
+
+```yaml
+jobs:
+  validate:
+    strategy:
+      matrix:
+        dir: [network, compute, modules/config]
+    uses: Coalfire-CF/Actions/.github/workflows/ci-terraform-validate.yml@<sha> # vX.Y.Z
+    with:
+      working_directory: ${{ matrix.dir }}
+      pr_comment: failure
+    secrets: inherit
 ```
 
 ### Terraform Docs
