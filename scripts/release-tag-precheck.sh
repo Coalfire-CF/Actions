@@ -12,6 +12,12 @@
 # the same commit as this run. A release/tag at a different commit is fail-closed:
 # no cosign/scans, so attestations cannot mix two trees.
 #
+# Manifest repos: the intended tags are those of the packages whose manifest
+# version changed in HEAD_SHA (compared with its first parent), built the way
+# release-please builds them (component, tag-separator, include-v-in-tag,
+# include-component-in-tag). A merged component release PR is checked against
+# its own component tag, not the root tag.
+#
 # Inputs (environment):
 #   REPO              required — owner/name
 #   HEAD_SHA          required — commit this run would tag (github.sha)
@@ -22,10 +28,12 @@
 #   GITHUB_OUTPUT     if set, write workflow outputs
 #
 # Stdout: one verdict line
-#   CLEAR tag=<tag>
+#   CLEAR [tag=<tag>]
 #   NO_PUBLISH tag=<tag>
 #   COLLISION tag=<tag> tag_sha=<sha> head_sha=<sha> release_exists=<bool>
 #   UNSTICK tag=<tag> pr=<n>
+#   RESUME tag=<tag>
+#   ALREADY_RELEASED tag=<tag>   (component tag and Release already at HEAD)
 #
 # Exit 0 always (the workflow owns job failure from `collision=true`).
 set -euo pipefail
@@ -39,6 +47,8 @@ MANIFEST_PATH="${MANIFEST_PATH:-.release-please-manifest.json}"
 CONFIG_PATH="${CONFIG_PATH:-release-please-config.json}"
 APPLY_LABELS="${APPLY_LABELS:-false}"
 RETRY_MAX="${RETRY_MAX:-3}"
+
+TAB=$'\t'
 
 log() { echo "[release-tag-precheck] $*" >&2; }
 
@@ -59,9 +69,15 @@ _gh_once() {
 }
 gh_read() { with_retry "$RETRY_MAX" 2 20 -- _gh_once "$@"; }
 
-# Read decoded file content at HEAD_SHA; empty if missing.
+# Read decoded file content at a ref; empty if missing.
 read_file_at() {
   gh_read api "repos/${REPO}/contents/${1}?ref=${2}" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null || true
+}
+
+# Print compact JSON if the input is a JSON object; print nothing otherwise
+# (missing, malformed, or not an object).
+json_object() {
+  printf '%s' "$1" | jq -c 'if type == "object" then . else empty end' 2>/dev/null || true
 }
 
 write_output() {
@@ -74,8 +90,8 @@ write_output() {
 # Peel annotated tags to the commit SHA; pass through commit tags.
 peel_tag_sha() {
   local ref_json="$1" obj_type obj_sha peeled
-  obj_type="$(printf '%s' "$ref_json" | jq -r '.object.type // empty')"
-  obj_sha="$(printf '%s' "$ref_json" | jq -r '.object.sha // empty')"
+  obj_type="$(printf '%s' "$ref_json" | jq -r '.object.type // empty' 2>/dev/null || true)"
+  obj_sha="$(printf '%s' "$ref_json" | jq -r '.object.sha // empty' 2>/dev/null || true)"
   if [ "$obj_type" = "tag" ] && [ -n "$obj_sha" ]; then
     peeled="$(gh_read api "repos/${REPO}/git/tags/${obj_sha}" --jq '.object.sha' 2>/dev/null || true)"
     if [ -n "$peeled" ]; then
@@ -86,48 +102,104 @@ peel_tag_sha() {
   printf '%s' "$obj_sha"
 }
 
-include_v_in_tag() {
-  local cfg="$1"
-  if [ -z "$cfg" ]; then
-    echo true
-    return
-  fi
-  printf '%s' "$cfg" | jq -r '
-    if (.packages["."] | type == "object") and (.packages["."] | has("include-v-in-tag")) then
-      .packages["."]["include-v-in-tag"]
-    elif has("include-v-in-tag") then
-      .["include-v-in-tag"]
-    else
-      true
-    end
-    | if . == false then "false" else "true" end
-  '
+# jq definition shared by the tag helpers. tagfor($cfg; $path; $version) builds
+# the tag release-please creates for one package:
+#   [component + separator] + [v] + version
+# component: packages[path].component, else packages[path]["package-name"].
+# include-component-in-tag, tag-separator, include-v-in-tag: package value,
+# else top-level value, else true / "-" / true.
+# shellcheck disable=SC2016
+JQ_TAGFOR='
+def tagfor($cfg0; $p; $v):
+  (if ($cfg0 | type) == "object" then $cfg0 else {} end) as $cfg
+  | (($cfg.packages // {})
+      | if type == "object" then (.[$p] // {}) else {} end
+      | if type == "object" then . else {} end) as $pkg
+  | ([$pkg.component, $pkg["package-name"]]
+      | map(select(type == "string" and . != "")) | .[0] // "") as $comp
+  | (if ($pkg | has("include-component-in-tag")) then $pkg["include-component-in-tag"]
+     elif ($cfg | has("include-component-in-tag")) then $cfg["include-component-in-tag"]
+     else true end) as $inc
+  | (if ($pkg | has("tag-separator")) then $pkg["tag-separator"]
+     elif ($cfg | has("tag-separator")) then $cfg["tag-separator"]
+     else "-" end | if type == "string" then . else "-" end) as $sep
+  | (if ($pkg | has("include-v-in-tag")) then $pkg["include-v-in-tag"]
+     elif ($cfg | has("include-v-in-tag")) then $cfg["include-v-in-tag"]
+     else true end) as $incv
+  | ($v | tostring | ltrimstr("v")) as $ver
+  | (if $comp != "" and $inc != false then $comp + $sep else "" end)
+    + (if $incv == false then "" else "v" end)
+    + $ver;
+'
+
+# tag_for_package <path> <version> — uses the global $config.
+tag_for_package() {
+  jq -rn --argjson cfg "$config" --arg p "$1" --arg v "$2" "${JQ_TAGFOR}"' tagfor($cfg; $p; $v)' 2>/dev/null || true
 }
 
-version_from_manifest() {
-  local mf="$1"
-  [ -n "$mf" ] || return 0
-  printf '%s' "$mf" | jq -r 'if type == "object" then (.[ "." ] // to_entries[0].value // empty) else empty end'
+# Manifest keys in manifest order, one per line.
+manifest_keys() {
+  [ -n "$manifest" ] || return 0
+  printf '%s' "$manifest" | jq -r 'keys_unsorted[]' 2>/dev/null || true
 }
 
-tag_for_version() {
-  local version="$1" include_v="$2"
-  version="${version#v}"
-  if [ "$include_v" = "false" ]; then
-    printf '%s' "$version"
-  else
-    printf 'v%s' "$version"
-  fi
+manifest_version() {
+  [ -n "$manifest" ] || return 0
+  printf '%s' "$manifest" | jq -r --arg k "$1" '.[$k] // empty | tostring' 2>/dev/null || true
 }
 
-version_from_title() {
-  printf '%s' "$1" | sed -nE 's/.*release[[:space:]]+v?([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n1
+# Keys whose value differs from the parent manifest, or are new; manifest order.
+changed_keys() {
+  jq -rn --argjson h "$manifest" --argjson p "$parent_manifest" '
+    $h | to_entries[] | .key as $k | .value as $v
+    | select(($p | has($k) | not) or ($p[$k] != $v)) | $k
+  ' 2>/dev/null || true
 }
 
-# release-please publish subjects always include a semver (e.g. "chore(main):
-# release 4.4.0"). A bare "chore: release notes" must not count as a publish.
+SEMVER_RE='([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+[0-9A-Za-z.]+)?)'
+
+# release-please titles: "release 1.2.3" (no component in the tag) or
+# "release <component> 1.2.3". A bare "chore: release notes" is not a release.
+RELEASE_TITLE_RE='^chore(\([^)]+\))?(!)?:[[:space:]]+release[[:space:]]+([^[:space:]]+[[:space:]]+)?v?[0-9]+\.[0-9]+\.[0-9]+'
+
 is_release_title() {
-  printf '%s' "$1" | grep -qiE '^chore(\([^)]+\))?(!)?:[[:space:]]+release[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+'
+  grep -qiE "$RELEASE_TITLE_RE" <<<"$1"
+}
+
+# Resolve a release title to "<path><TAB><version>"; print nothing when the
+# title names no version, or a component that is not in the config, or does not
+# identify exactly one package.
+package_from_title() {
+  local title="$1" ver comp path=""
+  ver="$(printf '%s' "$title" | sed -nE "s/.*release[[:space:]]+v?${SEMVER_RE}([[:space:]].*)?$/\\1/p" | head -n1)"
+  if [ -n "$ver" ]; then
+    # No component: the sole manifest key, else the one package whose tag
+    # carries no component prefix.
+    if [ "$key_count" -eq 1 ]; then
+      path="$(manifest_keys | head -n1)"
+    elif [ "$key_count" -gt 1 ]; then
+      # shellcheck disable=SC2016
+      path="$(jq -rn --argjson cfg "$config" --argjson m "$manifest" "${JQ_TAGFOR}"'
+        [$m | keys_unsorted[] | select(tagfor($cfg; .; "0.0.0") as $t | $t == "v0.0.0" or $t == "0.0.0")]
+        | if length == 1 then .[0] else empty end
+      ' 2>/dev/null || true)"
+    else
+      path="."
+    fi
+  else
+    comp="$(printf '%s' "$title" | sed -nE "s/.*release[[:space:]]+([^[:space:]]+)[[:space:]]+v?${SEMVER_RE}([[:space:]].*)?$/\\1/p" | head -n1)"
+    ver="$(printf '%s' "$title" | sed -nE "s/.*release[[:space:]]+([^[:space:]]+)[[:space:]]+v?${SEMVER_RE}([[:space:]].*)?$/\\2/p" | head -n1)"
+    [ -n "$comp" ] && [ -n "$ver" ] || return 0
+    # shellcheck disable=SC2016
+    path="$(jq -rn --argjson cfg "$config" --arg c "$comp" '
+      ($cfg.packages // {}) | if type == "object" then . else {} end
+      | [to_entries[] | select((.value | type) == "object")
+         | select(.value.component == $c or .value["package-name"] == $c) | .key]
+      | .[0] // empty
+    ' 2>/dev/null || true)"
+  fi
+  [ -n "$path" ] || return 0
+  printf '%s\t%s\n' "$path" "$ver"
 }
 
 apply_labels() {
@@ -154,47 +226,48 @@ emit() {
   printf '\n'
 }
 
-# ---- resolve intended tag from the manifest at HEAD ----
-manifest="$(read_file_at "$MANIFEST_PATH" "$HEAD_SHA")"
-config="$(read_file_at "$CONFIG_PATH" "$HEAD_SHA")"
-include_v="$(include_v_in_tag "$config")"
-version="$(version_from_manifest "$manifest")"
-tag=""
-if [ -n "$version" ]; then
-  tag="$(tag_for_version "$version" "$include_v")"
-fi
+# Look up one tag. Sets p_exists, p_release, p_sha, p_draft.
+probe_tag() {
+  local t="$1" ref_json drafts
+  p_exists=false
+  p_release=false
+  p_sha=""
+  p_draft=false
+  if ref_json="$(gh_read api "repos/${REPO}/git/ref/tags/${t}" 2>/dev/null)"; then
+    p_exists=true
+    p_sha="$(peel_tag_sha "$ref_json")"
+  fi
+  if gh_read api "repos/${REPO}/releases/tags/${t}" --jq '.id' >/dev/null 2>&1; then
+    p_release=true
+  fi
+  # releases/tags/{tag} never returns drafts. The draft flow (publish_draft) can
+  # leave a draft behind when a run fails after release-please created it; look
+  # for one so a re-run resumes instead of finding nothing to do.
+  if [ "$p_release" != "true" ]; then
+    drafts="$(gh_read api "repos/${REPO}/releases?per_page=100" \
+      --jq "[.[] | select(.tag_name == \"${t}\" and .draft == true)] | length" 2>/dev/null || echo 0)"
+    if [ "${drafts:-0}" -ge 1 ] 2>/dev/null; then
+      p_draft=true
+    fi
+  fi
+}
 
-tag_exists=false
-release_exists=false
-tag_sha=""
-tag_ref_json=""
-if [ -n "$tag" ]; then
-  if tag_ref_json="$(gh_read api "repos/${REPO}/git/ref/tags/${tag}" 2>/dev/null)"; then
-    tag_exists=true
-    tag_sha="$(peel_tag_sha "$tag_ref_json")"
-  fi
-  if gh_read api "repos/${REPO}/releases/tags/${tag}" --jq '.id' >/dev/null 2>&1; then
-    release_exists=true
-  fi
-fi
-
-# releases/tags/{tag} never returns drafts. The draft flow (publish_draft) can
-# leave a draft behind when a run fails after release-please created it; look
-# for one so a re-run resumes instead of finding nothing to do.
-release_draft=false
-if [ -n "$tag" ] && [ "$release_exists" != "true" ]; then
-  drafts="$(gh_read api "repos/${REPO}/releases?per_page=100" \
-    --jq "[.[] | select(.tag_name == \"${tag}\" and .draft == true)] | length" 2>/dev/null || echo 0)"
-  if [ "${drafts:-0}" -ge 1 ] 2>/dev/null; then
-    release_draft=true
-  fi
+# ---- read manifest and config at HEAD ----
+manifest="$(json_object "$(read_file_at "$MANIFEST_PATH" "$HEAD_SHA")")"
+config="$(json_object "$(read_file_at "$CONFIG_PATH" "$HEAD_SHA")")"
+[ -n "$config" ] || config='{}'
+key_count=0
+if [ -n "$manifest" ]; then
+  key_count="$(printf '%s' "$manifest" | jq -r 'length' 2>/dev/null || echo 0)"
 fi
 
 # ---- is this run a release-please publish attempt? ----
-commit_json="$(gh_read api "repos/${REPO}/commits/${HEAD_SHA}" --jq '{message: .commit.message}' 2>/dev/null || true)"
-commit_subject="$(printf '%s' "$commit_json" | jq -r '.message // empty' | head -n1)"
+commit_json="$(gh_read api "repos/${REPO}/commits/${HEAD_SHA}" --jq '{message: .commit.message, parent: (.parents[0].sha // "")}' 2>/dev/null || true)"
+commit_subject="$(printf '%s' "$commit_json" | jq -r '.message // empty' 2>/dev/null | head -n1 || true)"
+parent_sha="$(printf '%s' "$commit_json" | jq -r '.parent // empty' 2>/dev/null || true)"
 publish_attempt=false
 pr_number=""
+pr_title=""
 
 if is_release_title "$commit_subject"; then
   publish_attempt=true
@@ -202,12 +275,16 @@ fi
 
 pulls="$(gh_read api "repos/${REPO}/commits/${HEAD_SHA}/pulls" --jq '.' 2>/dev/null || echo '[]')"
 # First matching associated PR wins for label repair.
-pr_number="$(printf '%s' "$pulls" | jq -r '
+pr_json="$(printf '%s' "$pulls" | jq -c --arg re "$RELEASE_TITLE_RE" '
   [.[] | select(
-    ((.title // "") | test("^chore(\\([^)]+\\))?(!)?:[[:space:]]+release[[:space:]]+v?[0-9]+\\.[0-9]+\\.[0-9]+"; "i"))
+    ((.title // "") | test($re; "i"))
     or ([.labels[]?.name] | any(. == "autorelease: pending" or . == "autorelease: tagged"))
-  ) | .number] | first // empty
-')"
+  )] | first // empty
+' 2>/dev/null || true)"
+if [ -n "$pr_json" ]; then
+  pr_number="$(printf '%s' "$pr_json" | jq -r '.number // empty' 2>/dev/null || true)"
+  pr_title="$(printf '%s' "$pr_json" | jq -r '.title // empty' 2>/dev/null || true)"
+fi
 if [ -n "$pr_number" ]; then
   publish_attempt=true
 fi
@@ -217,26 +294,160 @@ if printf '%s' "$pulls" | jq -e '
   publish_attempt=true
 fi
 
+# ---- resolve the intended packages ----
+# intended: lines of "<path><TAB><version>", primary first.
+intended=""
+unresolved_publish=false
+if [ -n "$manifest" ]; then
+  parent_manifest=""
+  if [ -n "$parent_sha" ]; then
+    parent_manifest="$(json_object "$(read_file_at "$MANIFEST_PATH" "$parent_sha")")"
+  fi
+  changed=""
+  if [ -n "$parent_manifest" ]; then
+    changed="$(changed_keys)"
+  fi
+  if [ -n "$changed" ]; then
+    # Root first when it changed, then the rest in manifest order.
+    if grep -qxF '.' <<<"$changed"; then
+      intended="$(printf '.\t%s' "$(manifest_version '.')")"
+    fi
+    while IFS= read -r k; do
+      [ -n "$k" ] && [ "$k" != "." ] || continue
+      line="$(printf '%s\t%s' "$k" "$(manifest_version "$k")")"
+      intended="${intended:+${intended}
+}${line}"
+    done <<EOF
+${changed}
+EOF
+  elif [ "$publish_attempt" = "true" ] && [ "$key_count" -gt 1 ]; then
+    # Unknown released package: never guess the root tag. Use the release title.
+    intended="$(package_from_title "$pr_title")"
+    [ -n "$intended" ] || intended="$(package_from_title "$commit_subject")"
+    [ -n "$intended" ] || unresolved_publish=true
+  else
+    first_key="$(manifest_keys | head -n1)"
+    if printf '%s' "$manifest" | jq -e 'has(".")' >/dev/null 2>&1; then
+      first_key="."
+    fi
+    if [ -n "$first_key" ]; then
+      intended="$(printf '%s\t%s' "$first_key" "$(manifest_version "$first_key")")"
+    fi
+  fi
+fi
+
+# ---- probe each intended tag ----
+n=0
+T_TAG=(); T_EXISTS=(); T_REL=(); T_SHA=(); T_DRAFT=(); T_ROOT=()
+if [ -n "$intended" ]; then
+  while IFS="$TAB" read -r ipath iver; do
+    [ -n "$ipath" ] && [ -n "$iver" ] || continue
+    itag="$(tag_for_package "$ipath" "$iver")"
+    [ -n "$itag" ] || continue
+    probe_tag "$itag"
+    T_TAG[n]="$itag"; T_EXISTS[n]="$p_exists"; T_REL[n]="$p_release"
+    T_SHA[n]="$p_sha"; T_DRAFT[n]="$p_draft"
+    # Root: package "." or the only package. Only a root tag runs supply-chain
+    # jobs (release-clean-archive.yml cannot handle "/" in tag names).
+    if [ "$ipath" = "." ] || [ "$key_count" -le 1 ]; then T_ROOT[n]=true; else T_ROOT[n]=false; fi
+    n=$((n + 1))
+  done <<EOF
+${intended}
+EOF
+fi
+
+tag=""
+tag_exists=false
+release_exists=false
+tag_sha=""
+release_draft=false
+tag_root=true
+all_released=true
+cls="CLEAR"
+
+# Classify one probed tag for a publish attempt.
+classify() {
+  local i="$1"
+  if [ "${T_DRAFT[i]}" = "true" ] && [ -n "${T_SHA[i]}" ] && [ "${T_SHA[i]}" = "$HEAD_SHA" ]; then
+    echo RESUME
+  elif [ "${T_REL[i]}" = "true" ]; then
+    if [ "${T_ROOT[i]}" != "true" ] && [ -n "${T_SHA[i]}" ] && [ "${T_SHA[i]}" = "$HEAD_SHA" ]; then
+      echo ALREADY_RELEASED
+    else
+      echo COLLISION_RELEASE
+    fi
+  elif [ "${T_EXISTS[i]}" = "true" ] && [ "${T_SHA[i]}" != "$HEAD_SHA" ]; then
+    echo COLLISION_TAG
+  else
+    echo CLEAR
+  fi
+}
+
+select_tag() {
+  local i="$1"
+  tag="${T_TAG[i]}"; tag_exists="${T_EXISTS[i]}"; release_exists="${T_REL[i]}"
+  tag_sha="${T_SHA[i]}"; release_draft="${T_DRAFT[i]}"; tag_root="${T_ROOT[i]}"
+}
+
+if [ "$n" -gt 0 ]; then
+  select_tag 0
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    [ "${T_REL[i]}" = "true" ] || all_released=false
+    i=$((i + 1))
+  done
+  if [ "$publish_attempt" = "true" ]; then
+    if [ "$n" -eq 1 ]; then
+      cls="$(classify 0)"
+    else
+      # Several packages released by one commit: any collision fails closed;
+      # all already released skips; any other mix lets release-please run.
+      cls=CLEAR
+      all_already=true
+      i=0
+      while [ "$i" -lt "$n" ]; do
+        c="$(classify "$i")"
+        case "$c" in
+          COLLISION_*) cls="$c"; select_tag "$i"; break ;;
+          ALREADY_RELEASED) ;;
+          *) all_already=false ;;
+        esac
+        i=$((i + 1))
+      done
+      if [ "$cls" = "CLEAR" ] && [ "$all_already" = "true" ]; then
+        cls=ALREADY_RELEASED
+      fi
+    fi
+  fi
+fi
+
 # Stuck merged PR still labelled pending (a prior 422, or a hand-cut tag while
 # the label was never cleared). Any later push would otherwise re-enter
-# release-please and 422 again.
+# release-please and 422 again. Always check the stuck PR's own tag; when its
+# title does not identify one package, do nothing.
 stuck_pr=""
 stuck_title=""
 if [ "$publish_attempt" != "true" ]; then
   pending_json="$(gh pr list --repo "$REPO" --state merged --label "autorelease: pending" --limit 20 --json number,title 2>/dev/null || echo '[]')"
-  stuck_pr="$(printf '%s' "$pending_json" | jq -r '.[0].number // empty')"
-  stuck_title="$(printf '%s' "$pending_json" | jq -r '.[0].title // empty')"
+  stuck_pr="$(printf '%s' "$pending_json" | jq -r '.[0].number // empty' 2>/dev/null || true)"
+  stuck_title="$(printf '%s' "$pending_json" | jq -r '.[0].title // empty' 2>/dev/null || true)"
   if [ -n "$stuck_pr" ]; then
-    stuck_ver="$(version_from_title "$stuck_title")"
-    if [ -n "$stuck_ver" ] && [ -z "$tag" ]; then
-      tag="$(tag_for_version "$stuck_ver" "$include_v")"
-      if tag_ref_json="$(gh_read api "repos/${REPO}/git/ref/tags/${tag}" 2>/dev/null)"; then
-        tag_exists=true
-        tag_sha="$(peel_tag_sha "$tag_ref_json")"
-      fi
-      if gh_read api "repos/${REPO}/releases/tags/${tag}" --jq '.id' >/dev/null 2>&1; then
-        release_exists=true
-      fi
+    stuck_line="$(package_from_title "$stuck_title")"
+    stuck_tag=""
+    if [ -n "$stuck_line" ]; then
+      stuck_tag="$(tag_for_package "${stuck_line%%"$TAB"*}" "${stuck_line#*"$TAB"}")"
+    elif [ "$key_count" -eq 1 ] && [ "$n" -eq 1 ]; then
+      # Title with no version (grouped release PR) in a single-package repo:
+      # the manifest tag is the PR's tag.
+      stuck_tag="${T_TAG[0]}"
+    fi
+    if [ -n "$stuck_tag" ]; then
+      probe_tag "$stuck_tag"
+      tag="$stuck_tag"; tag_exists="$p_exists"; release_exists="$p_release"
+      tag_sha="$p_sha"; release_draft="$p_draft"
+    else
+      log "stuck PR #${stuck_pr} title '${stuck_title}' does not identify one package; leaving it alone"
+      stuck_pr=""
     fi
   fi
 fi
@@ -247,8 +458,13 @@ collision=false
 supply_chain=false
 verdict="CLEAR"
 
-# No intended version — let release-please surface its own config error.
+# No intended version — let release-please surface its own config error. Also
+# a publish attempt in a multi-package manifest whose released package cannot
+# be identified: never guess, write no labels.
 if [ -z "$tag" ]; then
+  if [ "$unresolved_publish" = "true" ]; then
+    echo "::notice title=Release precheck skipped::Could not tell which package this commit releases; letting release-please run." >&2
+  fi
   write_output skip_release_please false
   write_output collision false
   write_output supply_chain false
@@ -263,16 +479,24 @@ if [ -z "$tag" ]; then
   exit 0
 fi
 
-if [ "$publish_attempt" = "true" ] && [ "$release_draft" = "true" ] && [ -n "$tag_sha" ] && [ "$tag_sha" = "$HEAD_SHA" ]; then
+if [ "$publish_attempt" = "true" ] && [ "$cls" = "RESUME" ]; then
   # Draft already created for this commit by an earlier run that failed later.
   # Skip release-please (it would find nothing to do) and run the asset and
   # publish jobs against the draft.
   skip_release_please=true
   collision=false
-  supply_chain=true
+  supply_chain="$tag_root"
   verdict=RESUME
   apply_labels "${pr_number}" "autorelease: tagged" "autorelease: pending"
-elif [ "$publish_attempt" = "true" ] && [ "$release_exists" = "true" ]; then
+elif [ "$publish_attempt" = "true" ] && [ "$cls" = "ALREADY_RELEASED" ]; then
+  # A component tag and Release already exist at this commit: release-please
+  # released this PR in an earlier run (it releases every merged pending PR).
+  skip_release_please=true
+  collision=false
+  supply_chain=false
+  verdict=ALREADY_RELEASED
+  apply_labels "${pr_number}" "autorelease: tagged" "autorelease: pending"
+elif [ "$publish_attempt" = "true" ] && [ "$cls" = "COLLISION_RELEASE" ]; then
   # The 422 case: GitHub Release already exists for this version.
   skip_release_please=true
   collision=true
@@ -280,14 +504,19 @@ elif [ "$publish_attempt" = "true" ] && [ "$release_exists" = "true" ]; then
   # Cosign signs the tag tree; Trivy/Gitleaks check out github.sha. Only attach
   # artifacts when those are the same commit — otherwise a hand-cut tag at a
   # different SHA would mix two trees on one release.
-  if [ -n "$tag_sha" ] && [ "$tag_sha" = "$HEAD_SHA" ]; then
+  if [ -n "$tag_sha" ] && [ "$tag_sha" = "$HEAD_SHA" ] && [ "$tag_root" = "true" ]; then
     supply_chain=true
   else
     supply_chain=false
   fi
-  # Unstick so later versions can proceed; the published release is real.
-  apply_labels "${pr_number}" "autorelease: tagged" "autorelease: pending"
-elif [ "$publish_attempt" = "true" ] && [ "$tag_exists" = "true" ] && [ "$tag_sha" != "$HEAD_SHA" ]; then
+  if [ "$all_released" = "true" ]; then
+    # Unstick so later versions can proceed; the published release is real.
+    apply_labels "${pr_number}" "autorelease: tagged" "autorelease: pending"
+  else
+    # Another package of this commit has no Release yet; keep it retryable.
+    apply_labels "${pr_number}" "autorelease: pending" "autorelease: tagged"
+  fi
+elif [ "$publish_attempt" = "true" ] && [ "$cls" = "COLLISION_TAG" ]; then
   # Tag points at a different commit. Creating a GitHub Release would attach
   # to the wrong tree. Fail closed and do not run release-please.
   skip_release_please=true
@@ -370,6 +599,9 @@ elif [ "$verdict" = "UNSTICK" ]; then
 elif [ "$verdict" = "RESUME" ]; then
   echo "::notice title=Resuming draft release::Draft ${tag} already exists at this commit. Skipping release-please; attaching assets and publishing." >&2
   emit RESUME "tag=${tag}"
+elif [ "$verdict" = "ALREADY_RELEASED" ]; then
+  echo "::notice title=Already released::${tag} and its GitHub Release already exist at this commit. Skipping release-please." >&2
+  emit ALREADY_RELEASED "tag=${tag}"
 elif [ "$verdict" = "NO_PUBLISH" ]; then
   emit NO_PUBLISH "tag=${tag}"
 else
