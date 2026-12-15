@@ -159,11 +159,34 @@ changed_keys() {
 SEMVER_RE='([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+[0-9A-Za-z.]+)?)'
 
 # release-please titles: "release 1.2.3" (no component in the tag) or
-# "release <component> 1.2.3". A bare "chore: release notes" is not a release.
-RELEASE_TITLE_RE='^chore(\([^)]+\))?(!)?:[[:space:]]+release[[:space:]]+([^[:space:]]+[[:space:]]+)?v?[0-9]+\.[0-9]+\.[0-9]+'
+# "release <component> 1.2.3". The second form counts only when <component> is
+# a configured component or package-name, so "chore: release notes 4.4.0" and
+# a bare "chore: release notes" are not releases.
+RELEASE_TITLE_RE='^chore(\([^)]+\))?(!)?:[[:space:]]+release[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+'
+COMPONENT_TITLE_RE='^chore(\([^)]+\))?(!)?:[[:space:]]+release[[:space:]]+([^[:space:]]+)[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+'
+
+# Package path whose component or package-name is <name>; empty if none.
+path_for_component() {
+  # shellcheck disable=SC2016
+  jq -rn --argjson cfg "$config" --arg c "$1" '
+    ($cfg.packages // {}) | if type == "object" then . else {} end
+    | [to_entries[] | select((.value | type) == "object")
+       | select(.value.component == $c or .value["package-name"] == $c) | .key]
+    | .[0] // empty
+  ' 2>/dev/null || true
+}
+
+# True when packages[<path>] is an object in the config.
+has_package_config() {
+  jq -en --argjson cfg "$config" --arg p "$1" \
+    '($cfg.packages // {}) | type == "object" and ((.[$p] // null) | type) == "object"' >/dev/null 2>&1
+}
 
 is_release_title() {
-  grep -qiE "$RELEASE_TITLE_RE" <<<"$1"
+  local comp
+  grep -qiE "$RELEASE_TITLE_RE" <<<"$1" && return 0
+  comp="$(sed -nE "s/${COMPONENT_TITLE_RE}.*/\\3/p" <<<"$1" | head -n1)"
+  [ -n "$comp" ] && [ -n "$(path_for_component "$comp")" ]
 }
 
 # Resolve a release title to "<path><TAB><version>"; print nothing when the
@@ -180,7 +203,9 @@ package_from_title() {
     elif [ "$key_count" -gt 1 ]; then
       # shellcheck disable=SC2016
       path="$(jq -rn --argjson cfg "$config" --argjson m "$manifest" "${JQ_TAGFOR}"'
-        [$m | keys_unsorted[] | select(tagfor($cfg; .; "0.0.0") as $t | $t == "v0.0.0" or $t == "0.0.0")]
+        [$m | keys_unsorted[]
+         | select((($cfg.packages // {}) | type == "object") and ((($cfg.packages[.]) // null) | type) == "object")
+         | select(tagfor($cfg; .; "0.0.0") as $t | $t == "v0.0.0" or $t == "0.0.0")]
         | if length == 1 then .[0] else empty end
       ' 2>/dev/null || true)"
     else
@@ -190,13 +215,7 @@ package_from_title() {
     comp="$(printf '%s' "$title" | sed -nE "s/.*release[[:space:]]+([^[:space:]]+)[[:space:]]+v?${SEMVER_RE}([[:space:]].*)?$/\\1/p" | head -n1)"
     ver="$(printf '%s' "$title" | sed -nE "s/.*release[[:space:]]+([^[:space:]]+)[[:space:]]+v?${SEMVER_RE}([[:space:]].*)?$/\\2/p" | head -n1)"
     [ -n "$comp" ] && [ -n "$ver" ] || return 0
-    # shellcheck disable=SC2016
-    path="$(jq -rn --argjson cfg "$config" --arg c "$comp" '
-      ($cfg.packages // {}) | if type == "object" then . else {} end
-      | [to_entries[] | select((.value | type) == "object")
-         | select(.value.component == $c or .value["package-name"] == $c) | .key]
-      | .[0] // empty
-    ' 2>/dev/null || true)"
+    path="$(path_for_component "$comp")"
   fi
   [ -n "$path" ] || return 0
   printf '%s\t%s\n' "$path" "$ver"
@@ -228,7 +247,7 @@ emit() {
 
 # Look up one tag. Sets p_exists, p_release, p_sha, p_draft.
 probe_tag() {
-  local t="$1" ref_json drafts
+  local t="$1" ref_json drafts draft_tags
   p_exists=false
   p_release=false
   p_sha=""
@@ -244,8 +263,9 @@ probe_tag() {
   # leave a draft behind when a run fails after release-please created it; look
   # for one so a re-run resumes instead of finding nothing to do.
   if [ "$p_release" != "true" ]; then
-    drafts="$(gh_read api "repos/${REPO}/releases?per_page=100" \
-      --jq "[.[] | select(.tag_name == \"${t}\" and .draft == true)] | length" 2>/dev/null || echo 0)"
+    draft_tags="$(gh_read api "repos/${REPO}/releases?per_page=100" \
+      --jq '[.[] | select(.draft == true) | .tag_name]' 2>/dev/null || echo '[]')"
+    drafts="$(printf '%s' "$draft_tags" | jq -r --arg t "$t" '[.[]? | select(. == $t)] | length' 2>/dev/null || echo 0)"
     if [ "${drafts:-0}" -ge 1 ] 2>/dev/null; then
       p_draft=true
     fi
@@ -275,9 +295,16 @@ fi
 
 pulls="$(gh_read api "repos/${REPO}/commits/${HEAD_SHA}/pulls" --jq '.' 2>/dev/null || echo '[]')"
 # First matching associated PR wins for label repair.
-pr_json="$(printf '%s' "$pulls" | jq -c --arg re "$RELEASE_TITLE_RE" '
+# shellcheck disable=SC2016
+comps_json="$(jq -cn --argjson cfg "$config" '
+  [($cfg.packages // {}) | if type == "object" then .[] else empty end
+   | objects | (.component, .["package-name"]) | strings | select(. != "")]
+' 2>/dev/null || echo '[]')"
+# shellcheck disable=SC2016
+pr_json="$(printf '%s' "$pulls" | jq -c --arg re "$RELEASE_TITLE_RE" --arg cre "$COMPONENT_TITLE_RE" --argjson comps "$comps_json" '
   [.[] | select(
     ((.title // "") | test($re; "i"))
+    or ([(.title // "") | match($cre; "i")? | .captures[2].string | strings] | any(IN($comps[])))
     or ([.labels[]?.name] | any(. == "autorelease: pending" or . == "autorelease: tagged"))
   )] | first // empty
 ' 2>/dev/null || true)"
@@ -320,6 +347,21 @@ if [ -n "$manifest" ]; then
     done <<EOF
 ${changed}
 EOF
+    # A changed component with no config entry (config unreadable or package
+    # missing): its tag format is unknown. Do not guess a prefix-less tag.
+    if [ "$key_count" -gt 1 ]; then
+      while IFS= read -r k; do
+        [ -n "$k" ] && [ "$k" != "." ] || continue
+        if ! has_package_config "$k"; then
+          log "no config entry for changed package '${k}'; cannot tell its tag"
+          intended=""
+          if [ "$publish_attempt" = "true" ]; then unresolved_publish=true; fi
+          break
+        fi
+      done <<EOF
+${changed}
+EOF
+    fi
   elif [ "$publish_attempt" = "true" ] && [ "$key_count" -gt 1 ]; then
     # Unknown released package: never guess the root tag. Use the release title.
     intended="$(package_from_title "$pr_title")"
@@ -597,7 +639,11 @@ elif [ "$verdict" = "UNSTICK" ]; then
   echo "::warning title=Stuck release-please PR::Merged PR #${pr_number} is still labelled autorelease: pending while ${tag} already exists. Skipping release-please so later commits cannot 422." >&2
   emit UNSTICK "tag=${tag}" "pr=${pr_number}"
 elif [ "$verdict" = "RESUME" ]; then
-  echo "::notice title=Resuming draft release::Draft ${tag} already exists at this commit. Skipping release-please; attaching assets and publishing." >&2
+  if [ "$supply_chain" = "true" ]; then
+    echo "::notice title=Resuming draft release::Draft ${tag} already exists at this commit. Skipping release-please; attaching assets and publishing." >&2
+  else
+    echo "::warning title=Draft release not published::Draft ${tag} already exists at this commit. Skipping release-please. Supply-chain and publish jobs do not run for this tag, so nothing is published automatically; publish the draft by hand." >&2
+  fi
   emit RESUME "tag=${tag}"
 elif [ "$verdict" = "ALREADY_RELEASED" ]; then
   echo "::notice title=Already released::${tag} and its GitHub Release already exist at this commit. Skipping release-please." >&2

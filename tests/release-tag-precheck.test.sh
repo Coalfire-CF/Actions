@@ -92,11 +92,13 @@ if [ "$1" = "api" ]; then
       echo '12345'
       exit 0 ;;
     GET:*/releases?per_page=*)
-      # Draft lookup; script uses --jq to count drafts for the tag.
-      for d in ${MOCK_DRAFT_TAGS:-}; do
-        case "$jqx" in *"\"${d}\""*) echo 1; exit 0 ;; esac
-      done
-      echo "${MOCK_DRAFT_EXISTS:-0}"
+      # Draft lookup: serve a raw release list and apply the caller's --jq.
+      # MOCK_DRAFT_EXISTS=1 adds a draft for MOCK_DRAFT_DEFAULT_TAG (v4.4.0).
+      dts="${MOCK_DRAFT_TAGS:-}"
+      if [ "${MOCK_DRAFT_EXISTS:-0}" = "1" ]; then dts="$dts ${MOCK_DRAFT_DEFAULT_TAG:-v4.4.0}"; fi
+      raw="$(jq -cn --arg ds "$dts" \
+        '[$ds | splits(" ") | select(. != "") | {tag_name: ., draft: true}] + [{tag_name: "v0.0.1", draft: false}]')"
+      if [ -n "$jqx" ]; then printf '%s' "$raw" | jq -c "$jqx"; else printf '%s' "$raw"; fi
       exit 0 ;;
     GET:*/commits/*/pulls)
       printf '%s' "${MOCK_PULLS:-[]}"
@@ -681,10 +683,77 @@ MOCK_CONFIG_B64="$(b64 '{"packages":{"roles/active_directory":"oops"},"tag-separ
 MOCK_PARENT_MANIFEST_B64="$AA_PARENT_B64"
 MOCK_PULLS="$AD_PR"
 MOCK_COMMIT_MSG="chore(main): release active-directory 0.1.2"
-run "malformed-package-entry"
+APPLY_LABELS=true run "malformed-package-entry"
 [ "$RC" -eq 0 ] || fail "malformed package entry must exit 0, got $RC"
-[ "$OUT" = "CLEAR tag=v0.1.2" ] || fail "non-object package entry should fall back to defaults, got: $OUT"
+[ "$OUT" = "CLEAR" ] || fail "changed component with a non-object config entry must be bare CLEAR, got: $OUT"
+no_label_writes || fail "unresolved component must not write labels: $TRACE"
 echo "OK: malformed manifest, config, parent manifest, and pulls keep exit 0"
+
+# ---- config unreadable: a changed component's tag is unknown ----
+MOCK_CONFIG_B64=""
+MOCK_TAGS="v2.4.0=${TAG_SHA}"
+MOCK_RELEASE_TAGS="v2.4.0"
+APPLY_LABELS=true run "config-unreadable"
+[ "$RC" -eq 0 ] || fail "unreadable config must exit 0, got $RC"
+[ "$OUT" = "CLEAR" ] || fail "unreadable config with a changed component must be bare CLEAR, got: $OUT"
+[ "$(out_key collision)" = "false" ] || fail "unreadable config must not collide"
+no_label_writes || fail "unreadable config must not write labels: $TRACE"
+grep -q 'git/ref/tags/' <<<"$TRACE" && fail "must not probe a guessed tag: $TRACE"
+echo "OK: unreadable config with a changed component is bare CLEAR with no label write"
+
+# ---- root and one component changed in the same commit ----
+MOCK_CONFIG_B64="$AA_CONFIG_B64"
+MOCK_PARENT_MANIFEST_B64="$AA_PARENT_B64"
+MOCK_MANIFEST_B64="$(b64 '{".": "2.5.0", "roles/active_directory": "0.1.2", "roles/audit": "0.1.1"}')"
+MOCK_COMMIT_MSG="chore: release main"
+MOCK_PULLS='[{"number":495,"title":"chore: release main","labels":[{"name":"autorelease: pending"}]}]'
+MOCK_TAGS="v2.4.0=${TAG_SHA}"
+MOCK_RELEASE_TAGS="v2.4.0"
+APPLY_LABELS=true run "root-and-component-clear"
+[ "$OUT" = "CLEAR tag=v2.5.0" ] || fail "root + component, both absent, should CLEAR on the root tag, got: $OUT"
+grep -q 'git/ref/tags/v2.5.0' <<<"$TRACE" || fail "should probe the root tag: $TRACE"
+grep -q 'git/ref/tags/active-directory/v0.1.2' <<<"$TRACE" || fail "should probe the component tag: $TRACE"
+no_label_writes || fail "CLEAR must not write labels: $TRACE"
+echo "OK: root and component changed together, both absent, is CLEAR on the root tag"
+
+MOCK_TAGS="v2.4.0=${TAG_SHA} active-directory/v0.1.2=${TAG_SHA}"
+MOCK_RELEASE_TAGS="v2.4.0 active-directory/v0.1.2"
+APPLY_LABELS=true run "root-and-component-collide"
+grep -qE '^COLLISION tag=active-directory/v0.1.2 ' <<<"$OUT" || fail "component collision should be named, got: $OUT"
+[ "$(out_key supply_chain)" = "false" ] || fail "component collision must not run supply-chain"
+grep -qE 'DELETE .*/issues/495/labels/autorelease%3A%20tagged' <<<"$TRACE" || fail "root has no Release; must keep pending: $TRACE"
+grep -qE 'DELETE .*/issues/495/labels/autorelease%3A%20pending' <<<"$TRACE" && fail "must not mark tagged while the root has no Release: $TRACE"
+echo "OK: root and component changed together, component colliding, keeps pending"
+
+MOCK_TAGS="v2.4.0=${TAG_SHA} v2.5.0=${HEAD_SHA} active-directory/v0.1.2=${HEAD_SHA}"
+MOCK_RELEASE_TAGS="v2.4.0 v2.5.0 active-directory/v0.1.2"
+APPLY_LABELS=true run "root-and-component-released"
+grep -qE '^COLLISION tag=v2.5.0 ' <<<"$OUT" || fail "root at HEAD keeps COLLISION, got: $OUT"
+[ "$(out_key supply_chain)" = "true" ] || fail "root tag at HEAD keeps supply_chain=true"
+grep -qE 'DELETE .*/issues/495/labels/autorelease%3A%20pending' <<<"$TRACE" || fail "all released: should mark tagged: $TRACE"
+echo "OK: root and component both released at HEAD is COLLISION on the root with supply-chain and tagged"
+
+# ---- single package: "chore: release notes 4.4.0" is not a publish ----
+MOCK_CONFIG_B64=""
+MOCK_MANIFEST_B64="$MANIFEST_B64"
+MOCK_PARENT_MANIFEST_B64="$MANIFEST_B64"
+MOCK_TAGS="v4.4.0=${TAG_SHA}"
+MOCK_RELEASE_TAGS="v4.4.0"
+MOCK_COMMIT_MSG="chore: release notes 4.4.0"
+MOCK_PULLS='[{"number":99,"title":"chore: release notes 4.4.0","labels":[]}]'
+MOCK_PENDING_PRS='[]'
+APPLY_LABELS=true run "release-notes-with-semver"
+[ "$OUT" = "NO_PUBLISH tag=v4.4.0" ] || fail "'chore: release notes 4.4.0' must be NO_PUBLISH, got: $OUT"
+[ "$(out_key collision)" = "false" ] || fail "'release notes 4.4.0' must not collide"
+[ "$(out_key pr_number)" = "" ] || fail "'release notes 4.4.0' PR must not be selected for labels"
+no_label_writes || fail "'release notes 4.4.0' must not write labels: $TRACE"
+echo "OK: 'chore: release notes 4.4.0' is not a publish attempt in a single-package repo"
+
+# mutation: a configured component in the same position is a publish
+MOCK_CONFIG_B64="$(b64 '{"packages":{".":{"component":"notes"}}}')"
+run "release-component-with-semver"
+grep -qE '^COLLISION tag=notes-v4.4.0|^CLEAR tag=notes-v4.4.0' <<<"$OUT" || fail "configured component title must be a publish, got: $OUT"
+echo "OK: mutation — the same title with a configured component is a publish attempt"
 
 # ---- drift guard: release-please.yml must invoke this script ----
 WF="${REPO_ROOT}/.github/workflows/release-please.yml"
