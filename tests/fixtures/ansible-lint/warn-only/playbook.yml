@@ -1,0 +1,13 @@
+---
+# Valid YAML that yamllint accepts. The only ansible-lint finding is
+# jinja[spacing], which ansible-lint reports as a warning by default, so it
+# fails only under --strict (exit 2).
+- name: Warn only fixture playbook
+  hosts: localhost
+  gather_facts: false
+  vars:
+    greeting: warn only fixture
+  tasks:
+    - name: Print a message
+      ansible.builtin.debug:
+        msg: "{{greeting}}"

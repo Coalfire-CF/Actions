@@ -48,7 +48,8 @@ PY
 
 # The reusable must have no soft-fail path.
 grep -q 'continue-on-error' "$WF" && fail "ci-ansible-lint.yml must not use continue-on-error"
-grep -qE '\|\|[[:space:]]*(true|:)([[:space:]]|$)' "$WF" && fail "ci-ansible-lint.yml must not mask an exit code with || true"
+grep -qE '\|\|[[:space:]]*(true|:|exit[[:space:]]+0)([^[:alnum:]_-]|$)' "$WF" \
+  && fail "ci-ansible-lint.yml must not mask an exit code (|| true, || :, || exit 0)"
 grep -qE '^        shell: bash$' <<< "$(grep -A2 '^    defaults:' "$WF")" \
   || fail "lint job must set defaults.run.shell: bash (the shell this test emulates)"
 
@@ -62,6 +63,15 @@ for step in "Run yamllint" "Run ansible-lint"; do
   # shellcheck disable=SC2016 # the literal workflow expression is expected
   [ "$wd" = '${{ inputs.working_directory }}' ] || fail "step '${step}' must run in inputs.working_directory, found '${wd}'"
 done
+# A step condition could skip a lint step and pass the job, so pin them.
+for step in "Check inputs" "Run yamllint"; do
+  cond="$(step_field "$step" if)"
+  [ -z "$cond" ] || fail "step '${step}' must have no if:, found '${cond}'"
+done
+cond="$(step_field "Run ansible-lint" if)"
+# shellcheck disable=SC2016 # the literal workflow expression is expected
+want='${{ !cancelled() && steps.install.outcome == '"'success'"' }}'
+[ "$cond" = "$want" ] || fail "step 'Run ansible-lint' must have if: ${want}, found '${cond}'"
 CHECK_SH="${WORK}/check-inputs.sh"
 YAMLLINT_SH="${WORK}/run-yamllint.sh"
 ANSIBLE_LINT_SH="${WORK}/run-ansible-lint.sh"
@@ -152,15 +162,23 @@ lint() {
 lint good good . 0 0
 # yamllint passes, so the ansible-lint failure (exit 2) is a rule finding.
 lint bad-ansible bad-ansible . 0 2
+# The only finding is a warn_list rule (jinja[spacing]). It fails only under
+# ansible-lint --strict (exit 2).
+lint warn-only warn-only . 0 2
 lint bad-yaml bad-yaml . 1 nonzero
 # A yamllint warning fails only under --strict (exit 2).
 lint yaml-warning yaml-warning . 2 nonzero
-# A broken config is a tool error, not a pass.
-lint bad-config bad-config . nonzero nonzero
+# A broken config is a tool error, not a pass: yamllint crashes on the missing
+# preset (exit 1) and ansible-lint rejects the profile (exit 3).
+lint bad-config bad-config . 1 3
 
-# The working directory has no config of its own. Both tools must find the
-# configs in the parent directory (the line-length 120 and production profile)
-# and lint only the working directory, which leaves out outside/playbook.yml.
+# The working directory has no config of its own.
+#   yamllint reads the parent .yamllint (line-length 120).
+#   ansible-lint reads the parent .ansible-lint (profile production).
+#   ansible-lint's own yaml rule reads .yamllint only from the working
+#   directory, so it does not apply the parent .yamllint.
+# Both tools lint only the working directory, which leaves out
+# outside/playbook.yml.
 lint subdir subdir ansible 0 0
 repo="${WORK}/repos/lint-subdir"
 expect "subdir: control, ansible-lint from the parent reaches outside/" \
@@ -168,5 +186,23 @@ expect "subdir: control, ansible-lint from the parent reaches outside/" \
 grep -q 'outside/playbook.yml' "${WORK}/last.log" || fail "subdir control: expected a finding in outside/playbook.yml"
 expect_nonzero "subdir: control, yamllint without the parent config" \
   "$(cd "${repo}/ansible" && yamllint --strict -d default . > "${WORK}/last.log" 2>&1; echo $?)"
+
+# A broken parent .ansible-lint must change the outcome, so the parent config
+# is really read.
+cp "${repo}/.ansible-lint" "${WORK}/ansible-lint.keep"
+printf -- '---\nprofile: no-such-profile\n' > "${repo}/.ansible-lint"
+expect "subdir: control, broken parent .ansible-lint" \
+  "$(run_block "$ANSIBLE_LINT_SH" "${repo}/ansible")" 3
+cp "${WORK}/ansible-lint.keep" "${repo}/.ansible-lint"
+
+# A parent .yamllint with line-length 60 fails the yamllint step but not the
+# ansible-lint step, which matches the documented split.
+cp "${repo}/.yamllint" "${WORK}/yamllint.keep"
+sed 's/max: 120/max: 60/' "${WORK}/yamllint.keep" > "${repo}/.yamllint"
+expect "subdir: control, parent .yamllint line-length 60, yamllint" \
+  "$(run_block "$YAMLLINT_SH" "${repo}/ansible")" 1
+expect "subdir: control, parent .yamllint line-length 60, ansible-lint" \
+  "$(run_block "$ANSIBLE_LINT_SH" "${repo}/ansible")" 0
+cp "${WORK}/yamllint.keep" "${repo}/.yamllint"
 
 echo "ALL TESTS PASSED"

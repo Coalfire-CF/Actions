@@ -1,11 +1,11 @@
 name: "CI: Ansible lint"
 
-# Lints Ansible content and YAML with yamllint (--strict) and ansible-lint.
-# The caller repo owns the tool versions: it passes its own pip requirements
-# file, so local pre-commit and CI run the same pins. Each tool reads its own
-# config (.yamllint, .ansible-lint) from the working directory or a parent
-# directory. Any nonzero exit from either tool fails the job. There is no
-# warn-only mode. See docs/ORG_ANSIBLE_LINT.md.
+# Lints Ansible content and YAML with yamllint and ansible-lint, both with
+# --strict, so warnings fail too. The caller repo owns the tool versions: it
+# passes its own pip requirements file, so local pre-commit and CI run the
+# same pins. Each tool reads its own config (.yamllint, .ansible-lint); see
+# the docs for where each one looks. Any nonzero exit from either tool fails
+# the job. There is no warn-only mode. See docs/ORG_ANSIBLE_LINT.md.
 #
 # tests/ansible-lint-reusable.test.sh runs the run: blocks below against the
 # fixtures in tests/fixtures/ansible-lint, so keep the step names stable.
@@ -69,7 +69,7 @@ jobs:
           echo "::error::Directory '${WORKING_DIRECTORY}' not found. Set working_directory to the directory to lint."
           exit 1
         fi
-        yaml_count="$(git ls-files -- "${WORKING_DIRECTORY}" | grep -cE '\.ya?ml$' || true)"
+        yaml_count="$(git ls-files -- "${WORKING_DIRECTORY}" | awk '/\.ya?ml$/ { n++ } END { print n + 0 }')"
         if [ "${yaml_count}" -eq 0 ]; then
           echo "::error::No tracked .yml or .yaml files in '${WORKING_DIRECTORY}'. Nothing to lint."
           exit 1
@@ -104,9 +104,10 @@ jobs:
       if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       working-directory: ${{ inputs.working_directory }}
       run: |
-        # Exit 2 means rule violations, other nonzero codes mean a config or
-        # tool error. Each one fails the step.
-        ansible-lint
+        # --strict makes warnings (warn_list rules) fail too. Exit 2 means
+        # findings, other nonzero codes mean a config or tool error. Each one
+        # fails the step.
+        ansible-lint --strict
 
   notify-failure:
     name: Notify on failure

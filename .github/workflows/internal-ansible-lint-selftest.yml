@@ -9,9 +9,9 @@ name: "Internal: Ansible lint self-test"
 # A failing reusable call fails this workflow, and the reusable has no
 # warn-only mode to soften that. So the failure cases run in the fixtures job
 # instead: tests/ansible-lint-reusable.test.sh reads the reusable's own run:
-# blocks and asserts each fixture's exit code (ansible-lint 2 for a rule
-# finding, yamllint 1 for an error and 2 for a warning under --strict, nonzero
-# for a broken config, and input-check failures for a wrong path or no YAML).
+# blocks and asserts each fixture's exit code (ansible-lint 2 for a rule or
+# warn_list finding and 3 for a broken config; yamllint 1 for an error or a
+# crash and 2 for a warning; input-check failures for a wrong path or no YAML).
 
 on:
   pull_request:
