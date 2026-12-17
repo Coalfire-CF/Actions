@@ -1,0 +1,9 @@
+# No document start marker. yamllint reports this as a warning, which --strict
+# turns into a failure (exit 2).
+- name: Yaml warning fixture playbook
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Print a message
+      ansible.builtin.debug:
+        msg: yaml warning fixture

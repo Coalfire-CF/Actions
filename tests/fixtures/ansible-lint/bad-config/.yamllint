@@ -1,0 +1,3 @@
+---
+# Invalid on purpose: the preset does not exist.
+extends: no-such-preset

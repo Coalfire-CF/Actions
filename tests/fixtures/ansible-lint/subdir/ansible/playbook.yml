@@ -1,0 +1,9 @@
+---
+# No config in this directory. This line is over 80 characters, so it passes only with the parent .yamllint.
+- name: Subdir fixture playbook
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Print a message
+      ansible.builtin.debug:
+        msg: subdir fixture

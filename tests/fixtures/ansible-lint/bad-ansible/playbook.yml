@@ -1,0 +1,9 @@
+---
+# Valid YAML that yamllint accepts. ansible-lint must fail it:
+# the task has no name and uses a short module name.
+- name: Bad ansible fixture playbook
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: bad ansible fixture

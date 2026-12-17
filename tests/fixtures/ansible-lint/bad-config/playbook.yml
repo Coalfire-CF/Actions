@@ -1,0 +1,8 @@
+---
+- name: Bad config fixture playbook
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Print a message
+      ansible.builtin.debug:
+        msg: bad config fixture
