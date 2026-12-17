@@ -22,7 +22,7 @@ SHA="${2:?usage: refresh-example-pins.sh <tag vX.Y.Z> <40-hex sha>}"
 
 REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # Keep in sync with FILES in tests/example-pin-check.test.sh.
-EXAMPLE_PIN_FILES=(README.md docs/ORG_DEPENDABOT_AUTO_MERGE.md docs/ORG_TERRATEST.md)
+EXAMPLE_PIN_FILES=(README.md docs/ORG_ANSIBLE_LINT.md docs/ORG_DEPENDABOT_AUTO_MERGE.md docs/ORG_TERRATEST.md)
 
 total=0
 for f in "${EXAMPLE_PIN_FILES[@]}"; do

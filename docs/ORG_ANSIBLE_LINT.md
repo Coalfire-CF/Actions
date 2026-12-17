@@ -114,12 +114,12 @@ permissions:
 
 jobs:
   ansible-lint:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-ansible-lint.yml@<sha> # vX.Y.Z
+    uses: Coalfire-CF/Actions/.github/workflows/ci-ansible-lint.yml@d3da485e6dd22b8485447732bd4ca0fc865df5fd # v1.8.0
     with:
       requirements_file: requirements.txt
 ```
 
-Pin `<sha>` to the release that contains this workflow, with the `# vX.Y.Z`
-comment (RFC-0008). Add `working_directory` when the Ansible content is in a
+Pin the release commit SHA with its `# vX.Y.Z` comment (RFC-0008). The release
+workflow refreshes this example after each release. Add `working_directory` when the Ansible content is in a
 subdirectory, and `python_version` when the pinned `ansible-core` needs a
 different Python.
