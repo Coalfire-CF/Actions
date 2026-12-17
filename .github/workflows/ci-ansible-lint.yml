@@ -1,0 +1,120 @@
+name: "CI: Ansible lint"
+
+# Lints Ansible content and YAML with yamllint (--strict) and ansible-lint.
+# The caller repo owns the tool versions: it passes its own pip requirements
+# file, so local pre-commit and CI run the same pins. Each tool reads its own
+# config (.yamllint, .ansible-lint) from the working directory or a parent
+# directory. Any nonzero exit from either tool fails the job. There is no
+# warn-only mode. See docs/ORG_ANSIBLE_LINT.md.
+#
+# tests/ansible-lint-reusable.test.sh runs the run: blocks below against the
+# fixtures in tests/fixtures/ansible-lint, so keep the step names stable.
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: 'Directory to lint, relative to the repo root. Default "." is the repo root. The job fails if the directory is missing or holds no tracked .yml or .yaml file.'
+        required: false
+        type: string
+        default: '.'
+      requirements_file:
+        description: 'Pip requirements file in the caller repo, relative to the repo root. It must pin ansible-lint and yamllint (and ansible-core). The job fails if the file is missing.'
+        required: true
+        type: string
+      python_version:
+        description: 'Python version for actions/setup-python. Must satisfy the ansible-core version in requirements_file.'
+        required: false
+        type: string
+        default: '3.13'
+      slack_channel_id:
+        description: 'Slack channel ID for failure notifications (optional)'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      SLACK_BOT_TOKEN:
+        description: 'Slack bot token for failure notifications (required if slack_channel_id is set)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Run ansible-lint and yamllint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Check inputs
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working_directory }}
+        REQUIREMENTS_FILE: ${{ inputs.requirements_file }}
+      run: |
+        # A wrong path must fail. Otherwise the job lints nothing and passes.
+        if [ ! -f "${REQUIREMENTS_FILE}" ]; then
+          echo "::error::Requirements file '${REQUIREMENTS_FILE}' not found. Set requirements_file to a pip requirements file in this repo."
+          exit 1
+        fi
+        if [ ! -d "${WORKING_DIRECTORY}" ]; then
+          echo "::error::Directory '${WORKING_DIRECTORY}' not found. Set working_directory to the directory to lint."
+          exit 1
+        fi
+        yaml_count="$(git ls-files -- "${WORKING_DIRECTORY}" | grep -cE '\.ya?ml$' || true)"
+        if [ "${yaml_count}" -eq 0 ]; then
+          echo "::error::No tracked .yml or .yaml files in '${WORKING_DIRECTORY}'. Nothing to lint."
+          exit 1
+        fi
+        echo "Tracked YAML files in '${WORKING_DIRECTORY}': ${yaml_count}"
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python_version }}
+
+    - name: Install lint tools
+      id: install
+      env:
+        REQUIREMENTS_FILE: ${{ inputs.requirements_file }}
+      run: |
+        python -m pip install --no-cache-dir -r "${REQUIREMENTS_FILE}"
+        ansible --version
+        ansible-lint --version
+        yamllint --version
+
+    - name: Run yamllint
+      working-directory: ${{ inputs.working_directory }}
+      run: |
+        # Exit 1 means errors, 2 means warnings (--strict), other codes mean
+        # a config or tool error. Each one fails the step.
+        yamllint --strict .
+
+    - name: Run ansible-lint
+      # Runs after a yamllint failure too, so one run reports both tools.
+      # The job still fails if yamllint failed.
+      if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      working-directory: ${{ inputs.working_directory }}
+      run: |
+        # Exit 2 means rule violations, other nonzero codes mean a config or
+        # tool error. Each one fails the step.
+        ansible-lint
+
+  notify-failure:
+    name: Notify on failure
+    needs: lint
+    if: failure() && inputs.slack_channel_id != ''
+    uses: ./.github/workflows/automation-slack-notify.yml
+    secrets:
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+    with:
+      notification-type: failure
+      channel-id: ${{ inputs.slack_channel_id }}

@@ -1,0 +1,3 @@
+---
+# Invalid on purpose: the profile does not exist.
+profile: no-such-profile

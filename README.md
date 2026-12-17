@@ -33,6 +33,7 @@ Called by downstream repos on pull requests.
 | Terraform Docs | `ci-terraform-docs.yml` | Verifies `README.md` matches the module; never pushes. Authors regenerate locally with the pinned pre-commit hook. Drift fails human PRs with the diff and warns on Dependabot PRs ([docs](docs/ORG_TERRAFORM_DOCS.md)) |
 | Terraform Plan | `deploy-terraform-plan.yml` | Terraform plan with PR comment |
 | Terraform Apply | `deploy-terraform-apply.yml` | Terraform apply (manual trigger or post-merge) |
+| Ansible Lint | `ci-ansible-lint.yml` | yamllint `--strict` and ansible-lint. Takes the caller's `requirements_file` (required) and `working_directory` (default `.`). Any finding or tool error fails ([docs](docs/ORG_ANSIBLE_LINT.md)) |
 | Markdown Lint | `ci-markdown.yml` | Lint changed markdown files with the org markdownlint policy. Lines are limited to 120 characters (tables and code exempt). Takes `ignore_globs` for generated Markdown |
 | Dependabot Refresh | `automation-dependabot-refresh.yml` | Auto-detect ecosystems and regenerate dependabot.yml |
 | Dependabot Auto-Merge | `automation-dependabot-auto-merge.yml` | Evaluate and auto-merge non-terraform Dependabot PRs ([docs](docs/ORG_DEPENDABOT_AUTO_MERGE.md)) |

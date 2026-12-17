@@ -1,0 +1,58 @@
+name: "Internal: Ansible lint self-test"
+
+# Self-test for ./.github/workflows/ci-ansible-lint.yml.
+#
+# The good and subdir jobs call the reusable end to end, so they prove the
+# checkout, the caller requirements file install, and config discovery from a
+# working directory with no config of its own.
+#
+# A failing reusable call fails this workflow, and the reusable has no
+# warn-only mode to soften that. So the failure cases run in the fixtures job
+# instead: tests/ansible-lint-reusable.test.sh reads the reusable's own run:
+# blocks and asserts each fixture's exit code (ansible-lint 2 for a rule
+# finding, yamllint 1 for an error and 2 for a warning under --strict, nonzero
+# for a broken config, and input-check failures for a wrong path or no YAML).
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  good:
+    uses: ./.github/workflows/ci-ansible-lint.yml
+    with:
+      working_directory: tests/fixtures/ansible-lint/good
+      requirements_file: tests/fixtures/ansible-lint/requirements.txt
+
+  subdir:
+    uses: ./.github/workflows/ci-ansible-lint.yml
+    with:
+      working_directory: tests/fixtures/ansible-lint/subdir/ansible
+      requirements_file: tests/fixtures/ansible-lint/requirements.txt
+
+  fixtures:
+    name: Assert fixture exit codes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # Keep equal to the python_version default in ci-ansible-lint.yml.
+          python-version: '3.13'
+
+      - name: Install lint tools
+        run: python -m pip install --no-cache-dir -r tests/fixtures/ansible-lint/requirements.txt
+
+      - name: Run the reusable's steps against every fixture
+        env:
+          REQUIRE_TOOLS: '1'
+        run: bash tests/ansible-lint-reusable.test.sh
