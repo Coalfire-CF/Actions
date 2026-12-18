@@ -20,11 +20,11 @@
 #  11. Duplicate comments for one directory (a create/create race) collapse to the oldest; the
 #      rest are deleted.
 #  12. pr_comment=never writes nothing, even if the step-level if: were bypassed.
-#  13. A 403 on the write (fork / Dependabot read-only token) warns instead of failing; any
-#      other error still fails.
+#  13. Any write error (403 on a fork or Dependabot read-only token, 500, and so on) warns instead of failing.
 #  14. Output containing ``` gets a longer fence, so it cannot close the code block early.
-#  15. A 403 on the comment read warns instead of failing; other read errors still fail.
+#  15. A comment-read error warns instead of failing a passing validate.
 #  16. "./dir", "dir/" and "dir" share one marker; "./" maps to the "." marker.
+#  17. A 404 on a duplicate delete is ignored; other delete errors warn.
 
 set -uo pipefail
 
@@ -61,7 +61,7 @@ const github = {
     listComments: async () => { calls.listDirect++; return { data: existing }; },
     createComment: async (a) => { if (writeErr) throw writeErr; calls.create.push(a.body); },
     updateComment: async (a) => { if (writeErr) throw writeErr; calls.update.push({ id: a.comment_id, body: a.body }); },
-    deleteComment: async (a) => { calls.del.push(a.comment_id); },
+    deleteComment: async (a) => { calls.del.push(a.comment_id); if (process.env.DEL_STATUS) throw Object.assign(new Error('delete failed'), { status: Number(process.env.DEL_STATUS) }); },
   } },
   paginate: async (fn, args) => {
     calls.paginate++;
@@ -83,11 +83,11 @@ JS
 
 # run <mode> <outcome> <output-or-NONE> <existing-json> ; sets OUT (JSON record) and RC
 run() {
-  local mode="$1" outcome="$2" output="$3" existing="$4" status="${5:-}" dir="${6:-hub}" readstatus="${7:-}"
+  local mode="$1" outcome="$2" output="$3" existing="$4" status="${5:-}" dir="${6:-hub}" readstatus="${7:-}" delstatus="${8:-}"
   local ws="$WORK/ws.$RANDOM"; mkdir -p "$ws"
   [ "$output" = "NONE" ] || printf '%s' "$output" > "$ws/validate_output.txt"
   OUT="$(GITHUB_WORKSPACE="$ws" WORKDIR="$dir" PR_COMMENT="$mode" VALIDATE_OUTCOME="$outcome" \
-    EXISTING="$existing" WRITE_STATUS="$status" READ_STATUS="$readstatus" node "$HARNESS" "$SCRIPT" 2>&1)"
+    EXISTING="$existing" WRITE_STATUS="$status" READ_STATUS="$readstatus" DEL_STATUS="$delstatus" node "$HARNESS" "$SCRIPT" 2>&1)"
   RC=$?
 }
 q() { node -e 'const r=JSON.parse(process.argv[1]); console.log(eval(process.argv[2]))' "$OUT" "$1"; }
@@ -161,7 +161,8 @@ run always failure "Error: x" '[]' 403
 [ "$RC" -eq 0 ] || fail "13: a 403 must not fail the step: $OUT"
 [ "$(q 'r.warned !== null')" = "true" ] || fail "13: a 403 must warn: $OUT"
 run always failure "Error: x" '[]' 500
-[ "$RC" -ne 0 ] || fail "13: a 500 must still fail the step: $OUT"
+[ "$RC" -eq 0 ] || fail "13: a 500 on the write must not fail the job: $OUT"
+[ "$(q 'r.warned !== null')" = "true" ] || fail "13: a 500 on the write must warn: $OUT"
 
 echo "== 14. backticks in output get a longer fence =="
 run always failure "$(printf 'before\n```\nafter')" '[]'
@@ -172,7 +173,8 @@ run always success "ok" '[]' "" hub 403
 [ "$RC" -eq 0 ] || fail "15: a 403 on the read must not fail a passing validate: $OUT"
 [ "$(q 'r.warned !== null && r.create.length + r.update.length === 0')" = "true" ] || fail "15: a 403 on the read must warn and write nothing: $OUT"
 run always success "ok" '[]' "" hub 500
-[ "$RC" -ne 0 ] || fail "15: a 500 on the read must still fail the step: $OUT"
+[ "$RC" -eq 0 ] || fail "15: a 500 on the read must not fail a passing validate: $OUT"
+[ "$(q 'r.warned !== null')" = "true" ] || fail "15: a 500 on the read must warn: $OUT"
 
 echo "== 16. ./dir, dir/ and dir share one marker =="
 OLD_HUB='[{"id":40,"body":"<!-- org-terraform-validate:network -->\nTerraform validate passed for network"}]'
@@ -183,4 +185,13 @@ run always success "ok" "$OLD_HUB" "" "network/"
 run always success "ok" '[]' "" "./"
 [ "$(q "r.create[0].startsWith('<!-- org-terraform-validate:. -->')")" = "true" ] || fail "16: ./ must map to the '.' marker: $OUT"
 
-echo "OK: validate comment upsert (16 invariants)"
+echo "== 17. a 404 on a duplicate delete is ignored; other delete errors only warn =="
+DUPES2="[{\"id\":30,\"body\":\"${MARK}\\\\nx\"},{\"id\":21,\"body\":\"${MARK}\\\\ny\"}]"
+run always success "ok" "$DUPES2" "" hub "" 404
+[ "$RC" -eq 0 ] || fail "17: a 404 on delete must not fail the job: $OUT"
+[ "$(q 'r.warned === null && r.update.length === 1')" = "true" ] || fail "17: a 404 on delete must be silent after the update: $OUT"
+run always success "ok" "$DUPES2" "" hub "" 500
+[ "$RC" -eq 0 ] || fail "17: a 500 on delete must not fail the job: $OUT"
+[ "$(q 'r.warned !== null && r.update.length === 1')" = "true" ] || fail "17: a 500 on delete must warn: $OUT"
+
+echo "OK: validate comment upsert (17 invariants)"

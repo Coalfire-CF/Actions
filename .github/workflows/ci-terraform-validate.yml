@@ -146,7 +146,7 @@ jobs:
         exit "$RC"
 
     - name: Write job summary
-      if: always()
+      if: '!cancelled()'
       env:
         WORKDIR: ${{ inputs.working_directory || '.' }}
         OUTCOME: ${{ steps.validate.outcome }}
@@ -159,9 +159,9 @@ jobs:
         } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Upsert PR comment
-      # always() so the diagnostics comment still posts when validate FAILS
-      # (the step above exits non-zero on invalid Terraform).
-      if: always() && github.event_name == 'pull_request' && inputs.pr_comment != 'never'
+      # !cancelled() so the comment still posts when validate FAILS (the step above exits non-zero), but not on a
+      # cancelled run. The step only warns on API errors, so it never fails the job.
+      if: "!cancelled() && github.event_name == 'pull_request' && inputs.pr_comment != 'never'"
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         WORKDIR: ${{ inputs.working_directory || '.' }}
@@ -192,43 +192,34 @@ jobs:
           // "network/" and "network" share one comment.
           const key = workdir.replace(/^\.\//, '').replace(/\/+$/, '') || '.';
           const marker = `<!-- org-terraform-validate:${key} -->`;
-          let comments;
+          // The comment is advisory: the job summary and the validate step carry the result. Any API error
+          // here warns and does not fail the job, so a passing validate stays green. Read-only tokens (fork
+          // and Dependabot PRs) return 403 on writes; a rate limit can return 403 too, so the warning names both.
           try {
-            comments = await github.paginate(github.rest.issues.listComments, {
+            const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
               per_page: 100
             });
-          } catch (e) {
-            // Same read-only-token case as the write below: warn, do not fail a passing validate.
-            if (e.status === 403) {
-              core.warning(`Could not read PR comments for the validate comment (read-only token, e.g. fork PR): ${e.message}`);
-              return;
-            }
-            throw e;
-          }
-          // Two runs for the same directory can race and both create a comment. Keep the oldest and
-          // delete the rest, so a stale duplicate never survives.
-          const matches = comments.filter(c => c.body && c.body.startsWith(marker)).sort((a, b) => a.id - b.id);
-          const mine = matches[0];
-          const dupes = matches.slice(1);
+            // Two runs for the same directory can race and both create a comment. Keep the oldest and
+            // delete the rest, so a stale duplicate never survives.
+            const matches = comments.filter(c => c.body && c.body.startsWith(marker)).sort((a, b) => a.id - b.id);
+            const mine = matches[0];
+            const dupes = matches.slice(1);
 
-          // failure mode: stay silent on a pass unless an earlier failure comment needs correcting.
-          if (mode === 'failure' && passed && !mine) return;
+            // failure mode: stay silent on a pass unless an earlier failure comment needs correcting.
+            if (mode === 'failure' && passed && !mine) return;
 
-          const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-          const title = passed ? 'passed' : 'FAILED';
-          let output = result;
-          if (output.length > 60000) output = '...(truncated; see the job summary)\n' + output.slice(-60000);
-          // Fence longer than any backtick run in the output, so ``` in the output cannot close it.
-          const longest = Math.max(0, ...(output.match(/`+/g) || []).map(r => r.length));
-          const fence = '`'.repeat(Math.max(3, longest + 1));
-          const body = `${marker}\nTerraform validate ${title} for \`${workdir}\` ([run](${runUrl})):\n${fence}\n${output}\n${fence}`;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const title = passed ? 'passed' : 'FAILED';
+            let output = result;
+            if (output.length > 60000) output = '...(truncated; see the job summary)\n' + output.slice(-60000);
+            // Fence longer than any backtick run in the output, so ``` in the output cannot close it.
+            const longest = Math.max(0, ...(output.match(/`+/g) || []).map(r => r.length));
+            const fence = '`'.repeat(Math.max(3, longest + 1));
+            const body = `${marker}\nTerraform validate ${title} for \`${workdir}\` ([run](${runUrl})):\n${fence}\n${output}\n${fence}`;
 
-          // Fork and Dependabot PRs get a read-only token: the comment write returns 403. The output
-          // is in the job summary, so warn instead of failing the job (and paging Slack).
-          try {
             if (mine) {
               await github.rest.issues.updateComment({
                 owner: context.repo.owner,
@@ -245,18 +236,19 @@ jobs:
               });
             }
             for (const d of dupes) {
-              await github.rest.issues.deleteComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: d.id
-              });
+              try {
+                await github.rest.issues.deleteComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: d.id
+                });
+              } catch (e) {
+                // 404: a racing run already deleted it.
+                if (e.status !== 404) throw e;
+              }
             }
           } catch (e) {
-            if (e.status === 403) {
-              core.warning(`Could not write the validate PR comment (read-only token, e.g. fork PR): ${e.message}`);
-            } else {
-              throw e;
-            }
+            core.warning(`Could not update the validate PR comment (read-only token on a fork or Dependabot PR, a rate limit, or an API error): ${e.message}`);
           }
   notify-failure:
     name: Notify on failure
