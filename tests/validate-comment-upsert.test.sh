@@ -24,7 +24,8 @@
 #  14. Output containing ``` gets a longer fence, so it cannot close the code block early.
 #  15. A comment-read error warns instead of failing a passing validate.
 #  16. "./dir", "dir/" and "dir" share one marker; "./" maps to the "." marker.
-#  17. A 404 on a duplicate delete is ignored; other delete errors warn.
+#  17. A 404 on a duplicate delete is ignored; other delete errors warn and the loop continues.
+#  18. validate has no continue-on-error; the upsert step skips cancelled runs.
 
 set -uo pipefail
 
@@ -193,5 +194,16 @@ run always success "ok" "$DUPES2" "" hub "" 404
 run always success "ok" "$DUPES2" "" hub "" 500
 [ "$RC" -eq 0 ] || fail "17: a 500 on delete must not fail the job: $OUT"
 [ "$(q 'r.warned !== null && r.update.length === 1')" = "true" ] || fail "17: a 500 on delete must warn: $OUT"
+run always success "ok" "$DUPES" "" hub "" 500
+[ "$(q 'r.del.length + ":" + r.update.length')" = "2:1" ] || fail "17: a failed delete must not stop the later deletes: $OUT"
 
-echo "OK: validate comment upsert (17 invariants)"
+echo "== 18. job-level settings: validate has no continue-on-error; upsert if: skips cancelled runs =="
+WF="$WF" ruby -ryaml -e '
+  steps = YAML.load_file(ENV["WF"]).fetch("jobs").fetch("verify").fetch("steps")
+  v = steps.find { |s| s["id"] == "validate" } or abort "no validate step"
+  u = steps.find { |s| s["name"] == "Upsert PR comment" } or abort "no upsert step"
+  abort "validate has continue-on-error" if v.key?("continue-on-error")
+  abort "upsert if: must start with !cancelled()" unless u["if"].to_s.start_with?("!cancelled()")
+' || fail "18: job-level settings changed (validate must fail the job; upsert must skip cancelled runs)"
+
+echo "OK: validate comment upsert (18 invariants)"

@@ -243,8 +243,8 @@ jobs:
                   comment_id: d.id
                 });
               } catch (e) {
-                // 404: a racing run already deleted it.
-                if (e.status !== 404) throw e;
+                // 404: a racing run already deleted it. Any other error warns and the loop continues.
+                if (e.status !== 404) core.warning(`Could not delete duplicate validate comment ${d.id}: ${e.message}`);
               }
             }
           } catch (e) {
