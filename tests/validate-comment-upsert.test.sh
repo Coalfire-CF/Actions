@@ -23,6 +23,8 @@
 #  13. A 403 on the write (fork / Dependabot read-only token) warns instead of failing; any
 #      other error still fails.
 #  14. Output containing ``` gets a longer fence, so it cannot close the code block early.
+#  15. A 403 on the comment read warns instead of failing; other read errors still fail.
+#  16. "./dir", "dir/" and "dir" share one marker; "./" maps to the "." marker.
 
 set -uo pipefail
 
@@ -63,6 +65,7 @@ const github = {
   } },
   paginate: async (fn, args) => {
     calls.paginate++;
+    if (process.env.READ_STATUS) throw Object.assign(new Error('read denied'), { status: Number(process.env.READ_STATUS) });
     calls.paginateOk = fn === github.rest.issues.listComments && args.issue_number === 7 && args.repo === 'demo';
     return existing;
   },
@@ -80,11 +83,11 @@ JS
 
 # run <mode> <outcome> <output-or-NONE> <existing-json> ; sets OUT (JSON record) and RC
 run() {
-  local mode="$1" outcome="$2" output="$3" existing="$4" status="${5:-}"
+  local mode="$1" outcome="$2" output="$3" existing="$4" status="${5:-}" dir="${6:-hub}" readstatus="${7:-}"
   local ws="$WORK/ws.$RANDOM"; mkdir -p "$ws"
   [ "$output" = "NONE" ] || printf '%s' "$output" > "$ws/validate_output.txt"
-  OUT="$(GITHUB_WORKSPACE="$ws" WORKDIR="hub" PR_COMMENT="$mode" VALIDATE_OUTCOME="$outcome" \
-    EXISTING="$existing" WRITE_STATUS="$status" node "$HARNESS" "$SCRIPT" 2>&1)"
+  OUT="$(GITHUB_WORKSPACE="$ws" WORKDIR="$dir" PR_COMMENT="$mode" VALIDATE_OUTCOME="$outcome" \
+    EXISTING="$existing" WRITE_STATUS="$status" READ_STATUS="$readstatus" node "$HARNESS" "$SCRIPT" 2>&1)"
   RC=$?
 }
 q() { node -e 'const r=JSON.parse(process.argv[1]); console.log(eval(process.argv[2]))' "$OUT" "$1"; }
@@ -164,4 +167,20 @@ echo "== 14. backticks in output get a longer fence =="
 run always failure "$(printf 'before\n```\nafter')" '[]'
 [ "$(q "r.create[0].includes('\\n\u0060\u0060\u0060\u0060\\n') && r.create[0].trimEnd().endsWith('\u0060\u0060\u0060\u0060')")" = "true" ] || fail "14: fence must be 4 backticks: $OUT"
 
-echo "OK: validate comment upsert (14 invariants)"
+echo "== 15. a 403 on the comment read warns and passes; other read errors still fail =="
+run always success "ok" '[]' "" hub 403
+[ "$RC" -eq 0 ] || fail "15: a 403 on the read must not fail a passing validate: $OUT"
+[ "$(q 'r.warned !== null && r.create.length + r.update.length === 0')" = "true" ] || fail "15: a 403 on the read must warn and write nothing: $OUT"
+run always success "ok" '[]' "" hub 500
+[ "$RC" -ne 0 ] || fail "15: a 500 on the read must still fail the step: $OUT"
+
+echo "== 16. ./dir, dir/ and dir share one marker =="
+OLD_HUB='[{"id":40,"body":"<!-- org-terraform-validate:network -->\nTerraform validate passed for network"}]'
+run always success "ok" "$OLD_HUB" "" "./network"
+[ "$(q 'r.update.length + ":" + r.update[0].id + ":" + r.create.length')" = "1:40:0" ] || fail "16: ./network must update network's comment: $OUT"
+run always success "ok" "$OLD_HUB" "" "network/"
+[ "$(q 'r.update.length + ":" + r.update[0].id + ":" + r.create.length')" = "1:40:0" ] || fail "16: network/ must update network's comment: $OUT"
+run always success "ok" '[]' "" "./"
+[ "$(q "r.create[0].startsWith('<!-- org-terraform-validate:. -->')")" = "true" ] || fail "16: ./ must map to the '.' marker: $OUT"
+
+echo "OK: validate comment upsert (16 invariants)"

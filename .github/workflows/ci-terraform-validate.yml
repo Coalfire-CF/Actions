@@ -188,13 +188,26 @@ jobs:
           // One sticky comment per working_directory, so matrix callers get one comment per
           // directory and re-runs edit it in place (ci-terratest's marker pattern, but paginated so a
           // PR with more than 100 comments still finds it).
-          const marker = `<!-- org-terraform-validate:${workdir} -->`;
-          const comments = await github.paginate(github.rest.issues.listComments, {
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            issue_number: context.issue.number,
-            per_page: 100
-          });
+          // The marker key is the directory with a leading "./" and trailing "/" removed, so "./network",
+          // "network/" and "network" share one comment.
+          const key = workdir.replace(/^\.\//, '').replace(/\/+$/, '') || '.';
+          const marker = `<!-- org-terraform-validate:${key} -->`;
+          let comments;
+          try {
+            comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100
+            });
+          } catch (e) {
+            // Same read-only-token case as the write below: warn, do not fail a passing validate.
+            if (e.status === 403) {
+              core.warning(`Could not read PR comments for the validate comment (read-only token, e.g. fork PR): ${e.message}`);
+              return;
+            }
+            throw e;
+          }
           // Two runs for the same directory can race and both create a comment. Keep the oldest and
           // delete the rest, so a stale duplicate never survives.
           const matches = comments.filter(c => c.body && c.body.startsWith(marker)).sort((a, b) => a.id - b.id);

@@ -142,7 +142,10 @@ comment is posted:
 
 On fork and Dependabot PRs the token is read-only, so the comment write is skipped with a warning instead of
 failing the job. If two runs for one directory race and both comment, the next run keeps the oldest and deletes
-the rest.
+the rest. The marker key drops a leading `./` and a trailing `/`, so `./network` and `network` share one comment.
+
+Comments written by an older release have no marker. The first run after upgrading adds one sticky comment per
+directory next to them. Delete the old comments by hand; the workflow does not remove them.
 
 A repo that matrixes over many directories should use `failure`, so a clean PR gets no validate comments:
 
