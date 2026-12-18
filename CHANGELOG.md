@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.9.0](https://github.com/Coalfire-CF/Actions/compare/v1.8.0...v1.9.0) (2026-12-18)
+
+
+### Features
+
+* **validate:** sticky per-directory PR comment and pr_comment input ([#406](https://github.com/Coalfire-CF/Actions/issues/406)) ([d0bf531](https://github.com/Coalfire-CF/Actions/commit/d0bf53193b64c1a49c70ca9246689f9abf2c719d))
+
+
+### Miscellaneous
+
+* **deps-dev:** bump markdownlint-cli2 in / ([3203db6](https://github.com/Coalfire-CF/Actions/commit/3203db6b5ffa3e4e65c7fe0ebb11c0247ae99737))
+* **deps:** bump Coalfire-CF/Actions/actions/gitleaks ([1ff6d51](https://github.com/Coalfire-CF/Actions/commit/1ff6d51386c1815fc57d715418cf6e2b32bd8e74))
+* **deps:** bump googleapis/release-please-action ([77030d7](https://github.com/Coalfire-CF/Actions/commit/77030d70918e06832f6276f79949b9d8c56ebb72))
+* **deps:** bump the third-party group across 1 directory with 3 updates ([#408](https://github.com/Coalfire-CF/Actions/issues/408)) ([f45a98c](https://github.com/Coalfire-CF/Actions/commit/f45a98cba106c5b2c6bf4a7cbf07abd822a37916))
+
+
+### Documentation
+
+* **ansible-lint:** pin the caller example to v1.8.0 and keep it refreshed ([#415](https://github.com/Coalfire-CF/Actions/issues/415)) ([3ba1362](https://github.com/Coalfire-CF/Actions/commit/3ba13627f3d11cfe4a0e7087e4779cffbed3f6fc))
+
 ## [1.8.0](https://github.com/Coalfire-CF/Actions/compare/v1.7.4...v1.8.0) (2026-12-17)
 
 
