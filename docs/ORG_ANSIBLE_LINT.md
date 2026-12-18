@@ -114,7 +114,7 @@ permissions:
 
 jobs:
   ansible-lint:
-    uses: Coalfire-CF/Actions/.github/workflows/ci-ansible-lint.yml@d3da485e6dd22b8485447732bd4ca0fc865df5fd # v1.8.0
+    uses: Coalfire-CF/Actions/.github/workflows/ci-ansible-lint.yml@a1a5b5b69b56a3268c1cdc23575fd8e6852e3d08 # v1.9.0
     with:
       requirements_file: requirements.txt
 ```
